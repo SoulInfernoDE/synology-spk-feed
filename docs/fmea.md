@@ -7,6 +7,7 @@ Made from `fmea.toml`. S severity, O occurrence, D detection (1 good to 10 bad),
 ## Remaining risks
 
 - **A5** (RPN 140): The feed secret ends up in the log of a reverse proxy. Documented: switch off access logs or combine with allow_from. The DSM reverse proxy logs no access, only errors when spkfeed does not answer (file for root). Cannot be solved in spkfeed.
+- **A8** (RPN 12): Setting up access from outside breaks another site. A rule for the same name that leads elsewhere stops the setup with a message; rules are only added, never changed or removed. Checked in Virtual DSM.
 - **P6** (RPN 189): The account at the backend is taken over and publishes a malicious package. Documented: two-factor login, few people with write access, own source per trust level. A signature check is not part of spkfeed yet.
 - **P7** (RPN 72): Downloads in redirect mode are not checked. Off by default; `check` points it out.
 - **S3** (RPN 63): The token travels unencrypted. `check` points it out; fine inside one machine.
@@ -27,6 +28,7 @@ Made from `fmea.toml`. S severity, O occurrence, D detection (1 good to 10 bad),
 | A5 | The feed secret ends up in the log of a reverse proxy | Strangers load private packages | Package Center can only send it in the address | Documented: switch off access logs or combine with allow_from. The DSM reverse proxy logs no access, only errors when spkfeed does not answer (file for root). Cannot be solved in spkfeed | 7·4·7 = 196 | 7·4·5 = 140 | – |
 | A6 | Someone else changes the settings through the app of the DSM package | The feed offers foreign packages or stops | A web interface on the NAS | Only POST requests of signed-in DSM administrators (checked by DSM itself), with a header no other site can send; input is checked before anything is written | 9·4·6 = 216 | 9·1·2 = 18 | `ui_api::only_administrators_get_in` `ui_api::bad_input_changes_nothing` |
 | A7 | The token reaches the browser | It can be copied from the page or the browser cache | The app shows and edits the settings | The token is accepted and stored (0600), but never sent back; the app only learns whether one is stored | 7·3·6 = 126 | 7·1·2 = 14 | `ui_api::settings_are_saved_and_read_back` |
+| A8 | Setting up access from outside breaks another site | A reverse proxy rule of another app now leads to SPK Feed | The app adds a rule to the DSM reverse proxy | A rule for the same name that leads elsewhere stops the setup with a message; rules are only added, never changed or removed. Checked in Virtual DSM | 6·3·5 = 90 | 6·1·2 = 12 | – |
 
 ## Packages
 
@@ -41,6 +43,7 @@ Made from `fmea.toml`. S severity, O occurrence, D detection (1 good to 10 bad),
 | P7 | Downloads in redirect mode are not checked | Other code than offered reaches devices | The file does not pass through spkfeed | Off by default; `check` points it out | 6·4·6 = 144 | 6·3·4 = 72 | – |
 | P8 | A deleted package is still offered | Devices install a version that was withdrawn | Recycle bin and hidden folders of the NAS were searched as well | Names starting with #, @ or a dot are skipped | 7·5·6 = 210 | 7·1·2 = 14 | `source::deleted_and_hidden_packages_are_not_listed` |
 | P9 | A test build is offered as the newest version | Devices update to a build that was not meant for them | Test builds numbered above the next release | exclude_versions or SPKFEED_EXCLUDE_VERSIONS leave single versions or, with * at the end, a series of test builds out; entries that cannot match are refused | 6·5·6 = 180 | 6·2·3 = 36 | `source::single_versions_can_be_left_out` `versions::a_test_build_with_a_higher_number_is_left_out` `variables::variables_make_a_configuration_and_secrets_stay_in_the_data_folder` |
+| P10 | Download links point to an address the device cannot reach | Package Center lists the package, but the installation fails | The first public URL is a name on the internet, the device asks in the home network or on the NAS itself | A device that asks spkfeed directly gets links to the host it asked; only requests through a proxy fall back to the first public URL. Found in Virtual DSM | 6·4·5 = 120 | 6·1·2 = 12 | `server::links_follow_the_way_the_request_came` |
 
 ## Secrets
 

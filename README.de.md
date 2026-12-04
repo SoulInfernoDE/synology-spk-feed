@@ -129,6 +129,19 @@ DSM bei Updates von SPK Feed und von DSM selbst behält; die Feed-Adresse änder
 sich also nie. Nur DSM-Administratoren können die App öffnen und Einstellungen
 ändern.
 
+Von außen: *Von außen erreichbar machen* in der Übersicht fragt nach einem Namen
+deiner Domain, legt im Reverse Proxy von DSM eine Regel an (HTTPS auf Port 443 für
+diesen Namen zu SPK Feed), macht `https://name` zur ersten Adresse des Feeds und
+vertraut dem Reverse Proxy. Eine vorhandene Regel für den Namen, die woanders
+hinführt, wird nie geändert. Ist
+[Advanced DNS](https://github.com/SoulInfernoDE/synology-advanced-dns) ab 0.3.0
+installiert, öffnet es sich danach mit eingetragenem Namen und bietet den
+DNS-Eintrag, die DNS-Rebind-Ausnahme und die Portfreigabe einer FRITZ!Box an; dort
+passiert nichts, bevor du bestätigst. Ohne Advanced DNS richtest du DNS-Eintrag
+und Weiterleitung von Port 443 zur NAS selbst ein. Ein passendes Zertifikat für
+den Namen wählst du in DSM unter Systemsteuerung › Sicherheit › Zertifikat ›
+Einstellungen.
+
 Updates: Enthält die Quelle auch die Releases von SPK Feed selbst, bietet das
 Paket-Zentrum neue Versionen wie bei jedem anderen Paket an. Sonst installierst
 du ein neues SPK auf dieselbe Weise von Hand; dabei geht nichts verloren.

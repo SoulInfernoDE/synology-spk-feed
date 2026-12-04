@@ -382,3 +382,8 @@ details.more summary { cursor: pointer; color: var(--muted); font-weight: 600; m
 .row input[type="text"], .row input[type="url"] { flex: 1; min-width: 220px; width: auto; }
 .field > .segmented { justify-self: start; }
 .row.check { margin-bottom: 18px; }
+
+/* Reach from outside: what will happen, in order */
+ol.plan { margin: 4px 0 14px; padding-left: 22px; display: grid; gap: 8px; }
+ol.plan li { line-height: 1.45; }
+ol.plan li::marker { color: var(--accent); font-weight: 700; }

@@ -169,7 +169,8 @@
   const S = {
     tab: "overview",
     data: null,
-    wizard: null
+    wizard: null,
+    expose: null
   };
 
   const KINDS = ["forgejo-releases", "github-releases", "forgejo-packages", "directory"];
@@ -256,6 +257,7 @@
 
   async function go(tab) {
     S.tab = tab;
+    S.expose = null;
     if (tab === "setup") S.wizard = freshWizard();
     render();
   }
@@ -315,6 +317,131 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Reach from outside: DSM reverse proxy here, DNS and router in Advanced DNS
+  // ---------------------------------------------------------------------------
+
+  const ADVANCED_DNS = { app: "SYNO.SDS.AdvancedDNS.Application", id: "AdvancedDNS", min: "0.3.0-0019" };
+  const HOSTNAME = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
+
+  function hostOf(url) {
+    try { return new URL(url).hostname; } catch (e) { return ""; }
+  }
+
+  // "ok" (installed and new enough), "old", "missing" or "unknown".
+  async function advancedDnsState() {
+    let known = false;
+    try { known = !!window.parent.SYNO.SDS.Config.FnMap[ADVANCED_DNS.app]; } catch (e) { known = false; }
+    try {
+      const listed = await dsm("SYNO.Core.Package", "list", 2, {});
+      const pkgs = (listed && listed.data && listed.data.packages) || [];
+      const p = pkgs.find((x) => x.id === ADVANCED_DNS.id);
+      if (!p) return "missing";
+      if (compareVersions(p.version, ADVANCED_DNS.min) < 0) return "old";
+      return known ? "ok" : "unknown";
+    } catch (e) {
+      return known ? "ok" : "unknown";
+    }
+  }
+
+  async function openExpose() {
+    const d = S.data;
+    const first = (d.settings.public_urls || []).map(hostOf).find((h) => h && h !== "localhost");
+    S.expose = { name: first || "", busy: false, error: null, dns: "checking" };
+    renderOverview();
+    S.expose.dns = await advancedDnsState();
+    if (S.expose && S.tab === "overview") renderOverview();
+  }
+
+  async function reverseProxy(name, port) {
+    const listed = await dsm("SYNO.Core.AppPortal.ReverseProxy", "list", 1, {});
+    if (!listed || !listed.success) throw new Error("dsm");
+    const same = (listed.data.entries || []).find((e) => e.frontend && e.frontend.fqdn === name && e.frontend.port === 443);
+    if (same) {
+      const b = same.backend || {};
+      const ours = (b.fqdn === "localhost" || b.fqdn === "127.0.0.1") && b.port === port;
+      if (!ours) throw new Error("taken");
+      return "kept";
+    }
+    const created = await dsm("SYNO.Core.AppPortal.ReverseProxy", "create", 1, { entry: {
+      description: "SPK Feed",
+      proxy_connect_timeout: 60, proxy_read_timeout: 60, proxy_send_timeout: 60,
+      proxy_http_version: 1, proxy_intercept_errors: false,
+      frontend: { acl: null, fqdn: name, port: 443, protocol: 1, https: { hsts: false } },
+      backend: { fqdn: "localhost", port: port, protocol: 0 },
+      customize_headers: []
+    } });
+    if (!created || !created.success) throw new Error("dsm");
+    return "created";
+  }
+
+  async function runExpose() {
+    const x = S.expose, d = S.data;
+    const name = x.name.trim().toLowerCase().replace(/\.$/, "");
+    if (!HOSTNAME.test(name)) {
+      x.error = t("expose.bad_name");
+      renderOverview();
+      return;
+    }
+    x.name = name; x.busy = true; x.error = null; renderOverview();
+    try {
+      await reverseProxy(name, d.settings.port);
+    } catch (e) {
+      x.busy = false;
+      x.error = t(e.message === "taken" ? "expose.taken" : "expose.proxy_failed");
+      renderOverview();
+      return;
+    }
+    const s = JSON.parse(JSON.stringify(d.settings));
+    const url = "https://" + name;
+    s.public_urls = [url].concat((s.public_urls || []).filter((u) => u.replace(/\/+$/, "") !== url));
+    if (!(s.trusted_proxies || []).includes("127.0.0.1/32")) s.trusted_proxies = (s.trusted_proxies || []).concat("127.0.0.1/32");
+    const saved = await api("save", { settings: s, token: null });
+    x.busy = false;
+    if (!saved.ok) {
+      x.error = errText(saved);
+      renderOverview();
+      return;
+    }
+    if (x.dns === "ok") {
+      try {
+        window.parent.SYNO.SDS.AppLaunch(ADVANCED_DNS.app, { action: "expose", name: name, https_port: 443, requester: "SPK Feed" });
+      } catch (e) {
+        x.dns = "unknown";
+      }
+    }
+    toast(t("expose.done"));
+    await load();
+    S.expose = null;
+    render();
+  }
+
+  function exposeCard() {
+    const x = S.expose;
+    const dnsText = {
+      checking: t("expose.dns_checking"),
+      ok: t("expose.dns_ok"),
+      old: t("expose.dns_old"),
+      missing: t("expose.dns_missing"),
+      unknown: t("expose.dns_missing")
+    }[x.dns];
+    return el("section", { class: "card" },
+      el("h2", {}, t("expose.title")),
+      el("p", { class: "sub" }, t("expose.sub")),
+      field(t("expose.name"),
+        input({ type: "text", placeholder: "packages.example.com", spellcheck: "false", autocapitalize: "off" }, () => x.name, (v) => { x.name = v; }),
+        t("expose.name_hint")),
+      el("ol", { class: "plan" },
+        el("li", {}, t("expose.step_proxy", { port: S.data.settings.port })),
+        el("li", {}, t("expose.step_address")),
+        el("li", {}, dnsText)),
+      el("p", { class: "muted small" }, t("expose.cert_hint")),
+      x.error ? el("div", { class: "notice bad" }, x.error) : null,
+      el("div", { class: "actions" },
+        button(x.busy ? t("expose.running") : t("expose.run"), { kind: "primary", disabled: x.busy || x.dns === "checking", onclick: runExpose }),
+        button(t("btn.cancel"), { kind: "ghost", disabled: x.busy, onclick: () => { S.expose = null; renderOverview(); } })));
+  }
+
   function groupPackages(list) {
     const by = new Map();
     for (const p of list) {
@@ -366,7 +493,9 @@
         el("p", {}, d.settings.private ? t("hero.private") : t("hero.public")),
         addresses().map(addressRow),
         el("div", { class: "actions" }, addBtn,
+          S.expose ? null : button(t("btn.expose"), { kind: "ghost", onclick: openExpose }),
           button(t("btn.settings"), { kind: "ghost", onclick: () => go("setup") }))),
+      S.expose ? exposeCard() : null,
       errors.map((e) => el("div", { class: "notice bad" },
         el("div", {}, el("b", {}, t("notice.source_failed")), e.error))),
       el("div", { class: "grid-3" },

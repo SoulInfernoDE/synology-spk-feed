@@ -7,6 +7,7 @@ Erzeugt aus `fmea.toml`. B Bedeutung, A Auftreten, E Entdeckung (1 gut bis 10 sc
 ## Verbleibende Risiken
 
 - **A5** (RPZ 140): Feed-Geheimnis landet im Log eines Reverse Proxys. Dokumentiert: Zugriffslog abschalten oder mit allow_from verbinden. Der Reverse Proxy von DSM protokolliert keine Zugriffe, nur Fehler, wenn spkfeed nicht antwortet (Datei für root). In spkfeed nicht lösbar.
+- **A8** (RPZ 12): Das Einrichten des Zugangs von außen legt eine andere Seite lahm. Eine Regel für denselben Namen, die woanders hinführt, beendet das Einrichten mit einer Meldung; Regeln werden nur angelegt, nie geändert oder entfernt. In Virtual DSM geprüft.
 - **P6** (RPZ 189): Konto am Server dahinter wird übernommen und veröffentlicht ein bösartiges Paket. Dokumentiert: Zwei-Faktor-Anmeldung, wenige Schreibrechte, eigene Quelle je Vertrauensstufe. Eine Signaturprüfung gehört noch nicht zu spkfeed.
 - **P7** (RPZ 72): Downloads im Umleitungsmodus werden nicht geprüft. Ab Werk aus; `check` weist darauf hin.
 - **S3** (RPZ 63): Token geht unverschlüsselt übers Netz. `check` weist darauf hin; innerhalb eines Rechners in Ordnung.
@@ -27,6 +28,7 @@ Erzeugt aus `fmea.toml`. B Bedeutung, A Auftreten, E Entdeckung (1 gut bis 10 sc
 | A5 | Feed-Geheimnis landet im Log eines Reverse Proxys | Fremde laden private Pakete | Das Paket-Zentrum kann es nur in der Adresse senden | Dokumentiert: Zugriffslog abschalten oder mit allow_from verbinden. Der Reverse Proxy von DSM protokolliert keine Zugriffe, nur Fehler, wenn spkfeed nicht antwortet (Datei für root). In spkfeed nicht lösbar | 7·4·7 = 196 | 7·4·5 = 140 | – |
 | A6 | Jemand anderes ändert die Einstellungen über die App des DSM-Pakets | Der Feed bietet fremde Pakete an oder fällt aus | Eine Weboberfläche auf der NAS | Nur POST-Anfragen angemeldeter DSM-Administratoren (von DSM selbst geprüft), mit einem Header, den keine andere Seite senden kann; Eingaben werden vor dem Schreiben geprüft | 9·4·6 = 216 | 9·1·2 = 18 | `ui_api::only_administrators_get_in` `ui_api::bad_input_changes_nothing` |
 | A7 | Das Token gelangt in den Browser | Es lässt sich von der Seite oder aus dem Browser-Cache kopieren | Die App zeigt und ändert die Einstellungen | Das Token wird angenommen und gespeichert (0600), aber nie zurückgeschickt; die App erfährt nur, ob eines gespeichert ist | 7·3·6 = 126 | 7·1·2 = 14 | `ui_api::settings_are_saved_and_read_back` |
+| A8 | Das Einrichten des Zugangs von außen legt eine andere Seite lahm | Eine Reverse-Proxy-Regel einer anderen App führt jetzt zu SPK Feed | Die App legt im Reverse Proxy von DSM eine Regel an | Eine Regel für denselben Namen, die woanders hinführt, beendet das Einrichten mit einer Meldung; Regeln werden nur angelegt, nie geändert oder entfernt. In Virtual DSM geprüft | 6·3·5 = 90 | 6·1·2 = 12 | – |
 
 ## Pakete
 
@@ -41,6 +43,7 @@ Erzeugt aus `fmea.toml`. B Bedeutung, A Auftreten, E Entdeckung (1 gut bis 10 sc
 | P7 | Downloads im Umleitungsmodus werden nicht geprüft | Anderer Code als angeboten erreicht Geräte | Die Datei läuft nicht durch spkfeed | Ab Werk aus; `check` weist darauf hin | 6·4·6 = 144 | 6·3·4 = 72 | – |
 | P8 | Gelöschtes Paket wird weiter angeboten | Geräte installieren eine zurückgezogene Version | Papierkorb und versteckte Ordner der NAS wurden mit durchsucht | Namen, die mit #, @ oder einem Punkt beginnen, werden übersprungen | 7·5·6 = 210 | 7·1·2 = 14 | `source::deleted_and_hidden_packages_are_not_listed` |
 | P9 | Eine Testversion wird als neueste angeboten | Geräte aktualisieren auf eine Version, die nicht für sie gedacht war | Testversionen mit höherer Nummer als das nächste Release | exclude_versions oder SPKFEED_EXCLUDE_VERSIONS lassen einzelne Versionen oder mit * am Ende eine Reihe von Testversionen aus; Einträge, die nie passen können, werden abgelehnt | 6·5·6 = 180 | 6·2·3 = 36 | `source::single_versions_can_be_left_out` `versions::a_test_build_with_a_higher_number_is_left_out` `variables::variables_make_a_configuration_and_secrets_stay_in_the_data_folder` |
+| P10 | Download-Links zeigen auf eine Adresse, die das Gerät nicht erreicht | Das Paket-Zentrum zeigt das Paket, aber die Installation scheitert | Die erste öffentliche Adresse ist ein Name im Internet, das Gerät fragt im Heimnetz oder auf der NAS selbst | Ein Gerät, das spkfeed direkt fragt, bekommt Links auf den Host, den es gefragt hat; nur Anfragen über einen Proxy fallen auf die erste öffentliche Adresse zurück. In Virtual DSM gefunden | 6·4·5 = 120 | 6·1·2 = 12 | `server::links_follow_the_way_the_request_came` |
 
 ## Geheimnisse
 

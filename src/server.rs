@@ -312,34 +312,57 @@ fn allowed(feed: &FeedRuntime, ip: IpAddr) -> bool {
 }
 
 /// Base URL for links: the configured public URL whose host matches the
-/// request, else the first one, else the request's own host.
+/// request; for a request that came straight to spkfeed, its own host; for a
+/// request through a proxy, the first public URL; else the request's host.
 fn base_url(state: &AppState, headers: &HeaderMap, forwarded_ok: bool) -> String {
+    link_base(&state.public_urls, state.tls, headers, forwarded_ok)
+}
+
+fn link_base(
+    public_urls: &[reqwest::Url],
+    tls: bool,
+    headers: &HeaderMap,
+    forwarded_ok: bool,
+) -> String {
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .filter(|h| {
-            h.len() <= 255
+            !h.is_empty()
+                && h.len() <= 255
                 && h.chars()
                     .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
         });
     if let Some(host) = host {
         let bare = host.split(':').next().unwrap_or(host);
-        if let Some(url) = state
-            .public_urls
-            .iter()
-            .find(|u| u.host_str() == Some(bare))
-        {
+        if let Some(url) = public_urls.iter().find(|u| u.host_str() == Some(bare)) {
             return url.as_str().trim_end_matches('/').to_owned();
         }
     }
-    if let Some(url) = state.public_urls.first() {
+    // A proxy may have replaced the host with its own view of spkfeed; a
+    // device that asked spkfeed directly can also download from where it asked
+    // (for example Package Center on the same NAS while the first public URL
+    // is a name on the internet).
+    let proxied = [
+        "x-forwarded-for",
+        "x-forwarded-proto",
+        "x-real-ip",
+        "forwarded",
+    ]
+    .iter()
+    .any(|name| headers.contains_key(*name));
+    let own_scheme = if tls { "https" } else { "http" };
+    if let (Some(host), false) = (host, proxied) {
+        return format!("{own_scheme}://{host}");
+    }
+    if let Some(url) = public_urls.first() {
         return url.as_str().trim_end_matches('/').to_owned();
     }
     let proto = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
         .filter(|v| forwarded_ok && matches!(*v, "http" | "https"))
-        .unwrap_or(if state.tls { "https" } else { "http" });
+        .unwrap_or(own_scheme);
     format!("{proto}://{}", host.unwrap_or("localhost"))
 }
 
@@ -850,6 +873,47 @@ mod tests {
         assert_eq!(rate_key(a), rate_key(b));
         let v4 = IpAddr::from([192, 0, 2, 1]);
         assert_eq!(rate_key(v4), v4);
+    }
+
+    #[test]
+    fn links_follow_the_way_the_request_came() {
+        let urls: Vec<reqwest::Url> = [
+            "https://packages.example.com",
+            "http://nas.example.net:8095",
+        ]
+        .iter()
+        .map(|u| u.parse().unwrap())
+        .collect();
+        let req = |host: &str, forwarded: bool| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if forwarded {
+                h.insert("x-forwarded-proto", "https".parse().unwrap());
+            }
+            link_base(&urls, false, &h, true)
+        };
+        // A host that is configured wins, either way.
+        assert_eq!(
+            req("nas.example.net:8095", false),
+            "http://nas.example.net:8095"
+        );
+        assert_eq!(
+            req("packages.example.com", true),
+            "https://packages.example.com"
+        );
+        // Package Center on the NAS itself asks spkfeed directly.
+        assert_eq!(req("127.0.0.1:8095", false), "http://127.0.0.1:8095");
+        // A proxy that rewrote the host: the first public URL.
+        assert_eq!(req("localhost:8095", true), "https://packages.example.com");
+        // No usable host at all.
+        assert_eq!(
+            link_base(&urls, false, &HeaderMap::new(), false),
+            "https://packages.example.com"
+        );
+        assert_eq!(
+            link_base(&[], true, &HeaderMap::new(), false),
+            "https://localhost"
+        );
     }
 
     #[test]

@@ -68,6 +68,15 @@ tests = ["ui_api::settings_are_saved_and_read_back"]
 en = ["The token reaches the browser", "It can be copied from the page or the browser cache", "The app shows and edits the settings", "The token is accepted and stored (0600), but never sent back; the app only learns whether one is stored"]
 de = ["Das Token gelangt in den Browser", "Es lässt sich von der Seite oder aus dem Browser-Cache kopieren", "Die App zeigt und ändert die Einstellungen", "Das Token wird angenommen und gespeichert (0600), aber nie zurückgeschickt; die App erfährt nur, ob eines gespeichert ist"]
 
+[[area.row]]
+id = "A8"
+severity = 6
+before = [3, 5] # occurrence, detection
+after = [1, 2]
+tests = []
+en = ["Setting up access from outside breaks another site", "A reverse proxy rule of another app now leads to SPK Feed", "The app adds a rule to the DSM reverse proxy", "A rule for the same name that leads elsewhere stops the setup with a message; rules are only added, never changed or removed. Checked in Virtual DSM"]
+de = ["Das Einrichten des Zugangs von außen legt eine andere Seite lahm", "Eine Reverse-Proxy-Regel einer anderen App führt jetzt zu SPK Feed", "Die App legt im Reverse Proxy von DSM eine Regel an", "Eine Regel für denselben Namen, die woanders hinführt, beendet das Einrichten mit einer Meldung; Regeln werden nur angelegt, nie geändert oder entfernt. In Virtual DSM geprüft"]
+
 [[area]]
 en = "Packages"
 de = "Pakete"
@@ -152,6 +161,15 @@ after = [2, 3]
 tests = ["source::single_versions_can_be_left_out", "versions::a_test_build_with_a_higher_number_is_left_out", "variables::variables_make_a_configuration_and_secrets_stay_in_the_data_folder"]
 en = ["A test build is offered as the newest version", "Devices update to a build that was not meant for them", "Test builds numbered above the next release", "exclude_versions or SPKFEED_EXCLUDE_VERSIONS leave single versions or, with * at the end, a series of test builds out; entries that cannot match are refused"]
 de = ["Eine Testversion wird als neueste angeboten", "Geräte aktualisieren auf eine Version, die nicht für sie gedacht war", "Testversionen mit höherer Nummer als das nächste Release", "exclude_versions oder SPKFEED_EXCLUDE_VERSIONS lassen einzelne Versionen oder mit * am Ende eine Reihe von Testversionen aus; Einträge, die nie passen können, werden abgelehnt"]
+
+[[area.row]]
+id = "P10"
+severity = 6
+before = [4, 5] # occurrence, detection
+after = [1, 2]
+tests = ["server::links_follow_the_way_the_request_came"]
+en = ["Download links point to an address the device cannot reach", "Package Center lists the package, but the installation fails", "The first public URL is a name on the internet, the device asks in the home network or on the NAS itself", "A device that asks spkfeed directly gets links to the host it asked; only requests through a proxy fall back to the first public URL. Found in Virtual DSM"]
+de = ["Download-Links zeigen auf eine Adresse, die das Gerät nicht erreicht", "Das Paket-Zentrum zeigt das Paket, aber die Installation scheitert", "Die erste öffentliche Adresse ist ein Name im Internet, das Gerät fragt im Heimnetz oder auf der NAS selbst", "Ein Gerät, das spkfeed direkt fragt, bekommt Links auf den Host, den es gefragt hat; nur Anfragen über einen Proxy fallen auf die erste öffentliche Adresse zurück. In Virtual DSM gefunden"]
 
 [[area]]
 en = "Secrets"

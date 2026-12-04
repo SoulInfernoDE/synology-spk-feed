@@ -8,7 +8,9 @@
 # Address and port to listen on.
 listen = "0.0.0.0:8080"
 # Addresses under which DSM reaches spkfeed. Download and icon links use the
-# entry whose host matches the request; the first one is the default.
+# entry whose host matches the request; a device that asks spkfeed directly
+# under another host gets links to that host, a request through a proxy the
+# first entry.
 # public_urls = ["https://packages.example.com", "https://packages.example.net"]
 # Reverse proxies whose X-Forwarded-For / X-Forwarded-Proto are trusted.
 # trusted_proxies = ["127.0.0.1/32"]

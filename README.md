@@ -123,6 +123,17 @@ settings, the token and the feed secret live in the package's data folder,
 which DSM keeps when SPK Feed or DSM itself is updated, so the feed address
 never changes. Only DSM administrators can open the app and change settings.
 
+From outside: *Reach from outside* in the overview asks for a name of your
+domain, adds a rule to the DSM reverse proxy (HTTPS on port 443 for that name to
+SPK Feed), makes `https://name` the first address of the feed and trusts the
+reverse proxy. An existing rule for the name that leads elsewhere is never
+changed. If [Advanced DNS](https://github.com/SoulInfernoDE/synology-advanced-dns)
+0.3.0 or newer is installed, it opens next with the name filled in and offers the
+DNS record, the DNS rebind exception and the port sharing of a FRITZ!Box; nothing
+happens there before you confirm. Without it, set up the DNS record and the port
+forwarding of port 443 to the NAS yourself. Choose a certificate for the name in
+DSM under Control Panel › Security › Certificate › Settings.
+
 Updates: if the source includes the releases of SPK Feed itself, Package Center
 offers new versions like for any other package. Otherwise install a new SPK by
 hand the same way; nothing is lost.
