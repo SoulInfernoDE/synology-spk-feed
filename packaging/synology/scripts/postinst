@@ -1,0 +1,5 @@
+#!/bin/sh
+# Also runs on every upgrade: prepare_var keeps what exists.
+. "$(dirname "$0")/common"
+prepare_var
+exit 0

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">spkfeed</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3a67"/>
+      <stop offset="1" stop-color="#18213f"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <!-- feed: three arcs rising from the open box -->
+  <g fill="none" stroke-linecap="round" stroke-width="7">
+    <path d="M51.3 52.3A18 18 0 0 1 76.7 52.3" stroke="#7ff0c8"/>
+    <path d="M41.4 42.4A32 32 0 0 1 86.6 42.4" stroke="#46d9ae"/>
+    <path d="M31.5 32.5A46 46 0 0 1 96.5 32.5" stroke="#23b48c"/>
+  </g>
+  <!-- package -->
+  <path d="M64 63 100 74.5 64 86 28 74.5Z" fill="#6b4416"/>
+  <path d="M28 74.5 64 86V113L28 101.5Z" fill="#f2b04a"/>
+  <path d="M100 74.5 64 86V113L100 101.5Z" fill="#cf8a2a"/>
+  <path d="M28 74.5 64 86 54 95.5 18.5 84Z" fill="#ffd27f"/>
+  <path d="M100 74.5 64 86 74 95.5 109.5 84Z" fill="#eaa643"/>
+</svg>

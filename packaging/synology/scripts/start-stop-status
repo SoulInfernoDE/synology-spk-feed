@@ -1,0 +1,50 @@
+#!/bin/sh
+# DSM service control for SPK Feed.
+. "$(dirname "$0")/common"
+
+service_pids() {
+  for d in /proc/[0-9]*; do
+    cmd="$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null)"
+    case "$cmd" in
+      "${BIN} --config ${CONFIG} serve"*) echo "${d#/proc/}" ;;
+    esac
+  done
+}
+
+is_running() {
+  [ -n "$(service_pids)" ]
+}
+
+case "$1" in
+  start)
+    is_running && exit 0
+    prepare_var
+    SPKFEED_SECRETS_DIRS="$SECRETS" SPKFEED_STATUS_FILE="${PKG_VAR}/status.json" setsid "$BIN" --config "$CONFIG" serve </dev/null >>"$LOG" 2>&1 &
+    exit 0
+    ;;
+  stop)
+    pids="$(service_pids)"
+    if [ -n "$pids" ]; then
+      kill $pids 2>/dev/null
+      i=0
+      while is_running && [ "$i" -lt 15 ]; do
+        sleep 1
+        i=$((i + 1))
+      done
+      pids="$(service_pids)"
+      [ -n "$pids" ] && kill -9 $pids 2>/dev/null
+    fi
+    exit 0
+    ;;
+  status)
+    is_running && exit 0
+    exit 3
+    ;;
+  log)
+    echo "$LOG"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac

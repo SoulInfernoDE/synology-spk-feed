@@ -1,0 +1,59 @@
+[Unit]
+Description=spkfeed package source for Synology Package Center
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/spkfeed --config /etc/spkfeed/config.toml serve
+Restart=on-failure
+RestartSec=5s
+Environment=SPKFEED_LOG=info
+
+# Runs as a throw-away user; cache in /var/cache/spkfeed.
+DynamicUser=yes
+CacheDirectory=spkfeed
+CacheDirectoryMode=0700
+# Secrets: keep token and secret files in /etc/spkfeed/secrets (root:root 0600),
+# pass them in with a drop-in (systemctl edit spkfeed), for example
+#   [Service]
+#   LoadCredential=source_token:/etc/spkfeed/secrets/source_token
+# and reference /run/credentials/spkfeed.service/source_token in config.toml.
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+LimitCORE=0
+LimitNOFILE=4096
+TasksMax=128
+MemoryMax=512M
+PrivateUsers=yes
+PrivateIPC=yes
+KeyringMode=private
+
+[Install]
+WantedBy=multi-user.target

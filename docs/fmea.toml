@@ -1,0 +1,404 @@
+# Failure mode and effects analysis (FMEA). tests/fmea.rs checks this file and the
+# tables in docs/fmea.md and docs/fmea.de.md made from it (FMEA_WRITE=1 cargo test).
+
+[[area]]
+en = "Access"
+de = "Zugriff"
+
+[[area.row]]
+id = "A1"
+severity = 9
+before = [5, 8] # occurrence, detection
+after = [1, 2]
+tests = ["security::forged_addresses_do_not_open_a_feed", "config::allow_from_must_not_contain_a_proxy", "server::reads_forwarded_addresses"]
+en = ["A forged client address opens a restricted feed", "Strangers see and load private packages", "Unreadable parts of X-Forwarded-For were skipped, or the proxy itself is allowed", "Reading stops at the first unreadable part; allow_from must not contain a proxy"]
+de = ["Gefälschte Client-Adresse öffnet einen beschränkten Feed", "Fremde sehen und laden private Pakete", "Unlesbare Teile von X-Forwarded-For wurden übersprungen, oder der Proxy selbst ist zugelassen", "Beim ersten unlesbaren Teil ist Schluss; allow_from darf keinen Proxy enthalten"]
+
+[[area.row]]
+id = "A2"
+severity = 8
+before = [4, 6] # occurrence, detection
+after = [2, 2]
+tests = ["security::a_private_feed_looks_like_nothing", "security::guessing_is_slowed_down", "security::weak_secrets_are_refused", "sign::compares_secrets"]
+en = ["The secret of a private feed is guessed", "Strangers load private packages", "Short secret, answers that differ, no limit", "At least 24 characters, same answer as an unknown path, constant-time comparison, rate limit"]
+de = ["Geheimnis eines privaten Feeds wird erraten", "Fremde laden private Pakete", "Kurzes Geheimnis, verschiedene Antworten, keine Grenze", "Mindestens 24 Zeichen, gleiche Antwort wie bei unbekanntem Pfad, Vergleich in konstanter Zeit, Ratenbegrenzung"]
+
+[[area.row]]
+id = "A3"
+severity = 7
+before = [4, 5] # occurrence, detection
+after = [1, 2]
+tests = ["sign::signatures_verify_and_expire", "end_to_end::serves_feed_downloads_and_icons"]
+en = ["A download link is forged or used forever", "Access without the feed", "Links that can be guessed", "HMAC-SHA256 with expiry, bound to feed and file; feed rules are checked again"]
+de = ["Downloadlink wird gefälscht oder ewig benutzt", "Zugriff ohne den Feed", "Erratbare Links", "HMAC-SHA256 mit Ablauf, an Feed und Datei gebunden; Regeln des Feeds werden erneut geprüft"]
+
+[[area.row]]
+id = "A4"
+severity = 5
+before = [4, 4] # occurrence, detection
+after = [1, 2]
+tests = ["sign::webhook_signatures", "end_to_end::serves_feed_downloads_and_icons"]
+en = ["Strangers trigger refreshes", "Load on the backend", "Open webhook", "HMAC signature, rate limit, several calls become one refresh"]
+de = ["Fremde lösen Einlesen aus", "Last auf dem Server dahinter", "Offener Webhook", "HMAC-Signatur, Ratenbegrenzung, mehrere Aufrufe ergeben ein Einlesen"]
+
+[[area.row]]
+id = "A5"
+severity = 7
+before = [4, 7] # occurrence, detection
+after = [4, 5]
+tests = []
+en = ["The feed secret ends up in the log of a reverse proxy", "Strangers load private packages", "Package Center can only send it in the address", "Documented: switch off access logs or combine with allow_from. The DSM reverse proxy logs no access, only errors when spkfeed does not answer (file for root). Cannot be solved in spkfeed"]
+de = ["Feed-Geheimnis landet im Log eines Reverse Proxys", "Fremde laden private Pakete", "Das Paket-Zentrum kann es nur in der Adresse senden", "Dokumentiert: Zugriffslog abschalten oder mit allow_from verbinden. Der Reverse Proxy von DSM protokolliert keine Zugriffe, nur Fehler, wenn spkfeed nicht antwortet (Datei für root). In spkfeed nicht lösbar"]
+
+[[area.row]]
+id = "A6"
+severity = 9
+before = [4, 6] # occurrence, detection
+after = [1, 2]
+tests = ["ui_api::only_administrators_get_in", "ui_api::bad_input_changes_nothing"]
+en = ["Someone else changes the settings through the app of the DSM package", "The feed offers foreign packages or stops", "A web interface on the NAS", "Only POST requests of signed-in DSM administrators (checked by DSM itself), with a header no other site can send; input is checked before anything is written"]
+de = ["Jemand anderes ändert die Einstellungen über die App des DSM-Pakets", "Der Feed bietet fremde Pakete an oder fällt aus", "Eine Weboberfläche auf der NAS", "Nur POST-Anfragen angemeldeter DSM-Administratoren (von DSM selbst geprüft), mit einem Header, den keine andere Seite senden kann; Eingaben werden vor dem Schreiben geprüft"]
+
+[[area.row]]
+id = "A7"
+severity = 7
+before = [3, 6] # occurrence, detection
+after = [1, 2]
+tests = ["ui_api::settings_are_saved_and_read_back"]
+en = ["The token reaches the browser", "It can be copied from the page or the browser cache", "The app shows and edits the settings", "The token is accepted and stored (0600), but never sent back; the app only learns whether one is stored"]
+de = ["Das Token gelangt in den Browser", "Es lässt sich von der Seite oder aus dem Browser-Cache kopieren", "Die App zeigt und ändert die Einstellungen", "Das Token wird angenommen und gespeichert (0600), aber nie zurückgeschickt; die App erfährt nur, ob eines gespeichert ist"]
+
+[[area]]
+en = "Packages"
+de = "Pakete"
+
+[[area.row]]
+id = "P1"
+severity = 10
+before = [4, 9] # occurrence, detection
+after = [1, 2]
+tests = ["security::a_package_changed_after_the_check_is_not_delivered"]
+en = ["A package is exchanged after it was checked", "Other code than offered reaches devices", "The backend serves another file under the same address", "Size and SHA-256 are checked while sending; the last part is held back until they match"]
+de = ["Paket wird nach der Prüfung ausgetauscht", "Anderer Code als angeboten erreicht Geräte", "Der Server dahinter liefert unter derselben Adresse eine andere Datei", "Größe und SHA-256 werden beim Senden geprüft; der letzte Teil wartet, bis sie stimmen"]
+
+[[area.row]]
+id = "P2"
+severity = 9
+before = [4, 7] # occurrence, detection
+after = [1, 2]
+tests = ["feed::another_source_cannot_take_over_a_package"]
+en = ["Another source takes over a package with a higher version", "Devices install foreign code as an update", "Package names are not bound to a source", "The first source in the configuration owns the name"]
+de = ["Andere Quelle übernimmt ein Paket mit höherer Version", "Geräte installieren fremden Code als Update", "Paketnamen sind keiner Quelle zugeordnet", "Der Name gehört der ersten Quelle der Konfiguration"]
+
+[[area.row]]
+id = "P3"
+severity = 8
+before = [3, 5] # occurrence, detection
+after = [1, 2]
+tests = ["security::a_package_that_is_not_what_the_registry_states_is_not_offered", "live::cut_off_downloads_are_not_offered_and_are_tried_again"]
+en = ["A damaged or incomplete package is offered", "Failed installations", "Upload still running, transfer cut off, storage fault", "Size and stated SHA-256 have to match; retried after growing pauses"]
+de = ["Beschädigtes oder unvollständiges Paket wird angeboten", "Fehlgeschlagene Installationen", "Upload läuft noch, Übertragung bricht ab, Speicherfehler", "Größe und angegebene SHA-256 müssen stimmen; neuer Versuch nach wachsenden Pausen"]
+
+[[area.row]]
+id = "P4"
+severity = 8
+before = [4, 5] # occurrence, detection
+after = [2, 2]
+tests = ["spk::survives_damaged_packages", "spk::a_gzip_bomb_is_cut_off", "spk::rejects_garbage"]
+en = ["A malicious package crashes or exhausts the service", "No package source", "Bomb, broken archive, huge fields", "Nothing is unpacked; limits for entries, fields, icons and unpacked size; 30,000 damaged samples per test run; memory-safe language"]
+de = ["Bösartiges Paket bringt den Dienst zum Absturz oder erschöpft ihn", "Keine Paketquelle", "Bombe, kaputtes Archiv, riesige Felder", "Nichts wird entpackt; Grenzen für Einträge, Felder, Icons und entpackte Größe; 30.000 beschädigte Proben je Testlauf; speichersichere Sprache"]
+
+[[area.row]]
+id = "P5"
+severity = 6
+before = [4, 6] # occurrence, detection
+after = [1, 2]
+tests = ["security::texts_of_packages_stay_texts", "feed::only_web_addresses_become_links", "spk::hidden_characters_are_made_visible", "spk::rejects_names_that_are_not_plain"]
+en = ["Texts of a package run as code or deceive", "Attack on the administrator's browser", "Markup, script links, hidden characters", "Escaping, strict content policy, only web addresses as links, plain names, hidden characters made visible"]
+de = ["Texte eines Pakets werden als Code ausgeführt oder täuschen", "Angriff auf den Browser des Administrators", "Markup, Skript-Links, unsichtbare Zeichen", "Maskierung, strenge Content-Policy, nur Webadressen als Links, schlichte Namen, unsichtbare Zeichen sichtbar"]
+
+[[area.row]]
+id = "P6"
+severity = 9
+before = [3, 9] # occurrence, detection
+after = [3, 7]
+tests = []
+en = ["The account at the backend is taken over and publishes a malicious package", "Malicious code on devices", "spkfeed trusts its sources; Package Center checks no signature of third parties", "Documented: two-factor login, few people with write access, own source per trust level. A signature check is not part of spkfeed yet"]
+de = ["Konto am Server dahinter wird übernommen und veröffentlicht ein bösartiges Paket", "Schadcode auf Geräten", "spkfeed vertraut seinen Quellen; das Paket-Zentrum prüft keine Signatur Dritter", "Dokumentiert: Zwei-Faktor-Anmeldung, wenige Schreibrechte, eigene Quelle je Vertrauensstufe. Eine Signaturprüfung gehört noch nicht zu spkfeed"]
+
+[[area.row]]
+id = "P7"
+severity = 6
+before = [4, 6] # occurrence, detection
+after = [3, 4]
+tests = []
+en = ["Downloads in redirect mode are not checked", "Other code than offered reaches devices", "The file does not pass through spkfeed", "Off by default; `check` points it out"]
+de = ["Downloads im Umleitungsmodus werden nicht geprüft", "Anderer Code als angeboten erreicht Geräte", "Die Datei läuft nicht durch spkfeed", "Ab Werk aus; `check` weist darauf hin"]
+
+[[area.row]]
+id = "P8"
+severity = 7
+before = [5, 6]
+after = [1, 2]
+tests = ["source::deleted_and_hidden_packages_are_not_listed"]
+en = ["A deleted package is still offered", "Devices install a version that was withdrawn", "Recycle bin and hidden folders of the NAS were searched as well", "Names starting with #, @ or a dot are skipped"]
+de = ["Gelöschtes Paket wird weiter angeboten", "Geräte installieren eine zurückgezogene Version", "Papierkorb und versteckte Ordner der NAS wurden mit durchsucht", "Namen, die mit #, @ oder einem Punkt beginnen, werden übersprungen"]
+
+[[area.row]]
+id = "P9"
+severity = 6
+before = [5, 6] # occurrence, detection
+after = [2, 3]
+tests = ["source::single_versions_can_be_left_out", "versions::a_test_build_with_a_higher_number_is_left_out", "variables::variables_make_a_configuration_and_secrets_stay_in_the_data_folder"]
+en = ["A test build is offered as the newest version", "Devices update to a build that was not meant for them", "Test builds numbered above the next release", "exclude_versions or SPKFEED_EXCLUDE_VERSIONS leave single versions or, with * at the end, a series of test builds out; entries that cannot match are refused"]
+de = ["Eine Testversion wird als neueste angeboten", "Geräte aktualisieren auf eine Version, die nicht für sie gedacht war", "Testversionen mit höherer Nummer als das nächste Release", "exclude_versions oder SPKFEED_EXCLUDE_VERSIONS lassen einzelne Versionen oder mit * am Ende eine Reihe von Testversionen aus; Einträge, die nie passen können, werden abgelehnt"]
+
+[[area]]
+en = "Secrets"
+de = "Geheimnisse"
+
+[[area.row]]
+id = "S1"
+severity = 9
+before = [4, 8] # occurrence, detection
+after = [1, 2]
+tests = ["security::the_token_stays_with_its_server"]
+en = ["The token reaches another server", "Access to the backend", "Redirect by the backend", "The API follows no redirect to another server; downloads lose the token there; never from HTTPS to HTTP"]
+de = ["Token gelangt an einen anderen Server", "Zugriff auf den Server dahinter", "Umleitung durch den Server dahinter", "Die API folgt keiner Umleitung auf andere Server; Downloads verlieren dort das Token; nie von HTTPS zu HTTP"]
+
+[[area.row]]
+id = "S2"
+severity = 9
+before = [3, 8] # occurrence, detection
+after = [1, 2]
+tests = ["secrets::secrets_outside_their_folders_are_refused"]
+en = ["A changed configuration sends any readable file away as a token", "Loss of other secrets", "token_file accepted every path", "Secrets only from fixed folders, which the configuration cannot change; links are resolved first"]
+de = ["Geänderte Konfiguration verschickt eine beliebige lesbare Datei als Token", "Verlust anderer Geheimnisse", "token_file nahm jeden Pfad an", "Geheimnisse nur aus festen Ordnern, die die Konfiguration nicht ändern kann; Verknüpfungen werden vorher aufgelöst"]
+
+[[area.row]]
+id = "S3"
+severity = 7
+before = [4, 7] # occurrence, detection
+after = [3, 3]
+tests = []
+en = ["The token travels unencrypted", "It can be read along the way", "base_url with http", "`check` points it out; fine inside one machine"]
+de = ["Token geht unverschlüsselt übers Netz", "Es kann unterwegs mitgelesen werden", "base_url mit http", "`check` weist darauf hin; innerhalb eines Rechners in Ordnung"]
+
+[[area.row]]
+id = "S4"
+severity = 6
+before = [3, 6] # occurrence, detection
+after = [1, 2]
+tests = ["source::redacts_queries", "i18n::arguments_cannot_forge_log_lines"]
+en = ["Secrets or forged lines in the log", "Loss of secrets, misled administrator", "Addresses and foreign texts in messages", "Query strings removed, control characters replaced, tokens marked as sensitive"]
+de = ["Geheimnisse oder gefälschte Zeilen im Log", "Verlust von Geheimnissen, getäuschter Administrator", "Adressen und fremde Texte in Meldungen", "Query-Teile entfernt, Steuerzeichen ersetzt, Tokens als vertraulich markiert"]
+
+[[area.row]]
+id = "S5"
+severity = 8
+before = [3, 5] # occurrence, detection
+after = [1, 3]
+tests = ["sign::key_file_is_created_once"]
+en = ["The signing key is readable for others", "Forged links", "File permissions", "Created with 0600, or from the folder for secrets"]
+de = ["Signaturschlüssel ist für andere lesbar", "Gefälschte Links", "Dateirechte", "Angelegt mit 0600, oder aus dem Ordner für Geheimnisse"]
+
+[[area.row]]
+id = "S6"
+severity = 7
+before = [7, 5] # occurrence, detection
+after = [3, 2]
+tests = ["variables::variables_make_a_configuration_and_secrets_stay_in_the_data_folder"]
+en = ["The token stays in the container settings", "Every administrator and every exported container setting shows it", "Container Manager offers only variables, no files", "Taken over into the data folder (0600) on the first start; the log warns on every start until the variable is taken out; a new value replaces the stored token"]
+de = ["Token bleibt in den Container-Einstellungen", "Jeder Administrator und jede exportierte Container-Einstellung zeigt es", "Der Container Manager bietet nur Variablen, keine Dateien", "Beim ersten Start in den Datenordner übernommen (0600); das Log warnt bei jedem Start, bis die Variable heraus ist; ein neuer Wert ersetzt das gespeicherte Token"]
+
+[[area.row]]
+id = "S7"
+severity = 7
+before = [4, 6] # occurrence, detection
+after = [3, 4]
+tests = []
+en = ["The feed address with its secret is in the container log", "Whoever reads the log loads private packages", "Without SSH the log is the only place to show it", "Only without a configuration file; the log is for administrators only, who could read the folder anyway"]
+de = ["Feed-Adresse samt Geheimnis steht im Container-Log", "Wer das Log liest, lädt private Pakete", "Ohne SSH ist das Log der einzige Ort, sie zu zeigen", "Nur ohne Konfigurationsdatei; das Log ist nur für Administratoren, die den Ordner ohnehin lesen könnten"]
+
+[[area.row]]
+id = "S8"
+severity = 8
+before = [5, 5] # occurrence, detection
+after = [1, 3]
+tests = ["privileges::a_test_process_is_not_root_and_has_threads"]
+en = ["A flaw in spkfeed acts as root", "Control over the NAS", "Container managers without a user setting start the image as root", "Root only makes the data folder spkfeed's (0700) and is given up before any other thread exists; it is checked that it cannot come back"]
+de = ["Ein Fehler in spkfeed wirkt als root", "Kontrolle über die NAS", "Container-Verwaltungen ohne Benutzereinstellung starten das Image als root", "root übergibt nur den Datenordner an spkfeed (0700) und wird abgegeben, bevor ein anderer Thread existiert; geprüft wird, dass es nicht zurückkommt"]
+
+[[area.row]]
+id = "S9"
+severity = 6
+before = [4, 4] # occurrence, detection
+after = [2, 2]
+tests = ["privileges::picks_a_group_the_acl_lets_read_and_write"]
+en = ["spkfeed keeps a group of the NAS", "A flaw in spkfeed could use that group's rights", "The DSM permissions of the data folder let in neither the owner nor everyone", "Only when the permissions require it, only a group they allow to read and write, never root; logged; in the container only the mounted folders are reachable"]
+de = ["spkfeed behält eine Gruppe der NAS", "Ein Fehler in spkfeed könnte die Rechte dieser Gruppe nutzen", "Die DSM-Berechtigungen des Datenordners lassen weder den Besitzer noch Jeden hinein", "Nur wenn die Berechtigungen es verlangen, nur eine Gruppe mit Lese- und Schreibrecht dort, nie root; steht im Log; im Container sind nur die eingebundenen Ordner erreichbar"]
+
+[[area]]
+en = "Availability"
+de = "Verfügbarkeit"
+
+[[area.row]]
+id = "V1"
+severity = 6
+before = [5, 4] # occurrence, detection
+after = [2, 3]
+tests = ["security::one_client_cannot_take_all_downloads"]
+en = ["One client takes all download slots", "Others cannot update", "Slow or many downloads", "Limit per client, slots are released after a minute without progress"]
+de = ["Ein Client belegt alle Downloadplätze", "Andere können nicht aktualisieren", "Langsame oder viele Downloads", "Grenze je Client, Plätze werden nach einer Minute ohne Fortschritt frei"]
+
+[[area.row]]
+id = "V2"
+severity = 6
+before = [5, 4] # occurrence, detection
+after = [2, 3]
+tests = ["security::oversized_and_unusual_requests_are_refused", "security::guessing_is_slowed_down", "server::ipv6_rate_keys_cover_a_64"]
+en = ["The service is overloaded by requests", "No package source", "Open to the internet", "Rate limit (IPv6 per /64), size and time limits, only needed methods"]
+de = ["Dienst wird mit Anfragen überlastet", "Keine Paketquelle", "Aus dem Internet erreichbar", "Ratenbegrenzung (IPv6 je /64), Größen- und Zeitgrenzen, nur nötige Methoden"]
+
+[[area.row]]
+id = "V3"
+severity = 5
+before = [4, 6] # occurrence, detection
+after = [1, 2]
+tests = ["live::an_old_index_is_refreshed_once_for_many_devices"]
+en = ["Many devices at once overload the backend", "The backend becomes slow", "Each request caused a refresh", "Checked and claimed in one step: one refresh for all"]
+de = ["Viele Geräte gleichzeitig überlasten den Server dahinter", "Der Server dahinter wird langsam", "Jede Anfrage löste ein Einlesen aus", "Prüfen und Vormerken in einem Schritt: ein Einlesen für alle"]
+
+[[area.row]]
+id = "V4"
+severity = 5
+before = [4, 4] # occurrence, detection
+after = [1, 2]
+tests = ["live::packages_stay_while_the_backend_is_down", "live::configuration_is_replaced_while_running"]
+en = ["Packages disappear while the backend is down", "Devices see an empty source", "Index replaced by an error", "The previous offer stays, also across a reload"]
+de = ["Pakete verschwinden, während der Server dahinter ausfällt", "Geräte sehen eine leere Quelle", "Index durch Fehler ersetzt", "Das bisherige Angebot bleibt, auch über ein Neuladen hinweg"]
+
+[[area.row]]
+id = "V5"
+severity = 7
+before = [3, 4] # occurrence, detection
+after = [1, 2]
+tests = ["live::configuration_is_replaced_while_running", "config::rejects_unknown_fields_and_bad_values"]
+en = ["A wrong configuration takes the service down", "No package source, or open by mistake", "Typing error in live operation", "Checked completely before use; the running one stays; unknown keys are errors"]
+de = ["Fehlerhafte Konfiguration legt den Dienst lahm", "Keine Paketquelle, oder versehentlich offen", "Tippfehler im laufenden Betrieb", "Vor der Übernahme vollständig geprüft; die laufende bleibt; unbekannte Schlüssel sind Fehler"]
+
+[[area.row]]
+id = "V6"
+severity = 4
+before = [5, 5] # occurrence, detection
+after = [2, 3]
+tests = ["live::a_file_attached_after_the_announcement_is_found"]
+en = ["A new package is not noticed", "Updates arrive late", "The file is attached after the announcement, or the webhook is lost", "Extra looks after a webhook; a device that asks refreshes an old index"]
+de = ["Neues Paket wird nicht bemerkt", "Updates kommen spät", "Datei wird nach der Meldung angehängt, oder der Webhook geht verloren", "Nachschau nach einem Webhook; ein fragendes Gerät erneuert einen alten Index"]
+
+[[area.row]]
+id = "V7"
+severity = 5
+before = [7, 6]
+after = [1, 2]
+tests = ["wildcard::a_token_that_may_only_read_repositories_is_enough", "wildcard::small_pages_are_followed", "wildcard::a_wrong_token_is_not_tried_elsewhere", "wildcard::an_unknown_owner_is_an_error"]
+en = ["owner/* finds no or only some repositories", "Packages are missing", "The token may not list organizations and users, or the server sends smaller pages", "Search as a last resort, which needs read:repository only; pages are followed as the server states them; an incomplete list is an error"]
+de = ["besitzer/* findet keine oder nur einige Repositorys", "Pakete fehlen", "Das Token darf Organisationen und Benutzer nicht auflisten, oder der Server sendet kleinere Seiten", "Suche als letzter Ausweg, die nur read:repository braucht; Seiten werden nach Angabe des Servers verfolgt; eine unvollständige Liste ist ein Fehler"]
+
+[[area.row]]
+id = "V8"
+severity = 5
+before = [5, 7]
+after = [1, 2]
+tests = ["feed::plus_models_with_and_without_encoding", "end_to_end::serves_feed_downloads_and_icons"]
+en = ["Models with a plus sign are refused", "No packages on these devices", "A plus sign that is not encoded arrives as a space, and only virtual DSM without a plus sign was measured", "The space in the model is read as a plus sign; everything else is checked as before"]
+de = ["Modelle mit Pluszeichen werden abgewiesen", "Keine Pakete auf diesen Geräten", "Ein nicht kodiertes Pluszeichen kommt als Leerzeichen an, und gemessen wurde nur Virtual DSM ohne Pluszeichen", "Das Leerzeichen im Modell wird als Pluszeichen gelesen, alles andere wird wie bisher geprüft"]
+
+[[area.row]]
+id = "V9"
+severity = 6
+before = [4, 6] # occurrence, detection
+after = [1, 2]
+tests = ["variables::a_file_and_variables_together_are_refused", "setup::only_real_changes_conflict_with_a_file"]
+en = ["A configuration file and variables say different things", "Settings apply that nobody expects", "Two ways to configure", "With a file, variables that change something stop the start and are named; placeholders and defaults of the image do not count"]
+de = ["Konfigurationsdatei und Variablen sagen Verschiedenes", "Es gelten Einstellungen, die niemand erwartet", "Zwei Wege der Einrichtung", "Mit Datei verhindern Variablen, die etwas ändern, den Start und werden genannt; Platzhalter und Standards des Images zählen nicht"]
+
+[[area.row]]
+id = "V10"
+severity = 6
+before = [6, 7] # occurrence, detection
+after = [5, 3]
+tests = []
+en = ["No folder chosen for the data", "With the next new container the feed address changes and the stored token is gone", "Container Manager does not offer the folder of the image", "A warning in the log on every start (setup::mountinfo_tells_volumes_folders_and_the_container_apart); the README calls the folder required"]
+de = ["Kein Ordner für die Daten gewählt", "Mit dem nächsten neuen Container ändert sich die Feed-Adresse, das gespeicherte Token ist weg", "Der Container Manager bietet den Ordner des Images nicht an", "Warnung im Log bei jedem Start (setup::mountinfo_tells_volumes_folders_and_the_container_apart); die README nennt den Ordner Pflicht"]
+
+[[area.row]]
+id = "V11"
+severity = 7
+before = [4, 5] # occurrence, detection
+after = [1, 4]
+tests = []
+en = ["An update of the DSM package or of DSM loses the settings", "New feed address, devices get nothing", "Package files are replaced on update", "Settings, token, feed secret and cache live in the package's var folder, which DSM keeps; missing files are created, existing ones never replaced. Measured in Virtual DSM 7.4.1 (update through the own feed, reboot), not with a DSM version update"]
+de = ["Ein Update des DSM-Pakets oder von DSM verliert die Einstellungen", "Neue Feed-Adresse, Geräte bekommen nichts", "Paketdateien werden beim Update ersetzt", "Einstellungen, Token, Feed-Geheimnis und Cache liegen im var-Ordner des Pakets, den DSM behält; Fehlendes wird angelegt, Vorhandenes nie ersetzt. Gemessen in Virtual DSM 7.4.1 (Update über den eigenen Feed, Neustart), nicht mit einem DSM-Versionsupdate"]
+
+[[area]]
+en = "Disks"
+de = "Festplatten"
+
+[[area.row]]
+id = "D1"
+severity = 4
+before = [8, 6] # occurrence, detection
+after = [1, 2]
+tests = ["live::nothing_is_asked_or_written_without_a_reason", "live::icons_and_feed_do_not_need_the_disk"]
+en = ["Disks are kept awake without news", "Wear, noise, power", "Polling, cache folders read again, log lines", "Everything in memory, no polling by default, no log line without a change"]
+de = ["Platten bleiben ohne Neuigkeiten wach", "Verschleiß, Lärm, Strom", "Polling, erneut gelesene Cache-Ordner, Logzeilen", "Alles im Speicher, ab Werk kein Polling, keine Logzeile ohne Änderung"]
+
+[[area.row]]
+id = "D2"
+severity = 4
+before = [5, 6] # occurrence, detection
+after = [1, 2]
+tests = ["watch::only_our_own_files_count", "watch::only_packages_count_in_a_folder"]
+en = ["Foreign changes in a watched folder cause reading", "Wear, noise", "Every event in the folder counted", "Only events of the own files count"]
+de = ["Fremde Änderungen in einem beobachteten Ordner lösen Lesen aus", "Verschleiß, Lärm", "Jedes Ereignis im Ordner zählte", "Nur Ereignisse der eigenen Dateien zählen"]
+
+[[area.row]]
+id = "D3"
+severity = 4
+before = [5, 5] # occurrence, detection
+after = [1, 2]
+tests = ["security::repositories_without_releases_are_not_asked", "live::folders_report_changes_themselves"]
+en = ["A refresh asks for more than needed", "Load on the backend and its disks", "Every repository is asked for releases", "Repositories without releases are skipped; folders are read only after a change"]
+de = ["Ein Einlesen fragt mehr als nötig", "Last auf dem Server dahinter und dessen Platten", "Jedes Repository wird nach Releases gefragt", "Repositorys ohne Releases werden übersprungen; Ordner nur nach einer Änderung gelesen"]
+
+[[area.row]]
+id = "D4"
+severity = 3
+before = [5, 5] # occurrence, detection
+after = [1, 2]
+tests = ["live::memory_only_mode_writes_nothing"]
+en = ["The cache wears out flash memory", "Shorter life", "Downloads were stored temporarily", "Packages are checked as a stream; persist = false writes nothing at all"]
+de = ["Cache nutzt Flash-Speicher ab", "Kürzere Lebensdauer", "Downloads wurden zwischengespeichert", "Pakete werden als Datenstrom geprüft; persist = false schreibt gar nichts"]
+
+[[area]]
+en = "Supply chain"
+de = "Lieferkette"
+
+[[area.row]]
+id = "L1"
+severity = 9
+before = [3, 7] # occurrence, detection
+after = [3, 4]
+tests = []
+en = ["A dependency is compromised", "Malicious code in spkfeed", "Public package registry", "Locked versions, cargo deny and cargo audit, pinned build image. No reproducible-build attestation yet"]
+de = ["Abhängigkeit ist kompromittiert", "Schadcode in spkfeed", "Öffentliche Paketregistry", "Feste Versionen, cargo deny und cargo audit, festgelegtes Build-Image. Noch kein Nachweis reproduzierbarer Builds"]
+
+[[area.row]]
+id = "L2"
+severity = 8
+before = [3, 6] # occurrence, detection
+after = [2, 4]
+tests = []
+en = ["A hole in spkfeed is used to reach the rest of the machine", "Takeover of the host", "Service reachable from the internet", "No unsafe code, container without root (or root only until the data folder is prepared, see S8), rights and writable files; hardened systemd unit. Landlock can be switched on, untested so far"]
+de = ["Lücke in spkfeed wird genutzt, um den Rest des Rechners zu erreichen", "Übernahme des Rechners", "Aus dem Internet erreichbarer Dienst", "Kein unsicherer Code, Container ohne Root (oder root nur, bis der Datenordner vorbereitet ist, siehe S8), Rechte und beschreibbare Dateien; gehärtete systemd-Unit. Landlock ist zuschaltbar, bisher ungetestet"]

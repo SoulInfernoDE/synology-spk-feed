@@ -1,0 +1,43 @@
+# spkfeed behind a reverse proxy on the same host.
+services:
+  spkfeed:
+    image: spkfeed:latest
+    container_name: spkfeed
+    restart: unless-stopped
+    # Only a reverse proxy on this host can connect. Remove "127.0.0.1:" if
+    # another machine terminates TLS.
+    ports:
+      - "127.0.0.1:8085:8080"
+    volumes:
+      # The folder, not the file: otherwise changes by most editors go unnoticed.
+      - ./config:/etc/spkfeed:ro
+      - ./cache:/var/cache/spkfeed
+    secrets:
+      - source_token
+      # - webhook_secret
+      # - private_feed
+    environment:
+      SPKFEED_LOG: info
+    # Hardening: read-only root, no capabilities, no privilege escalation.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: "65532:65532"
+    mem_limit: 256m
+    ulimits:
+      nofile: 4096
+      core: 0
+    stop_grace_period: 15s
+    # Optional; some NAS kernels do not support these and refuse to start:
+    # pids_limit: 64
+    # cpus: 1.0
+
+# Every secret listed here needs its file.
+secrets:
+  source_token:
+    file: ./secrets/source_token
+  # webhook_secret:
+  #   file: ./secrets/webhook_secret
+  # private_feed:
+  #   file: ./secrets/private_feed

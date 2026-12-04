@@ -1,0 +1,1 @@
+Ihre eigene Paketquelle für das Paket-Zentrum: bietet die SPK-Dateien Ihrer Forgejo-, Gitea- oder GitHub-Releases oder eines Ordners Ihren Synology-Geräten an, mit Updates im Paket-Zentrum.

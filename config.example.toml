@@ -1,0 +1,117 @@
+# spkfeed configuration. Every secret is read from a file; nothing secret is
+# written here. Durations use units such as 30s, 10m, 1h, 7d.
+
+# Language of log messages: "en" or "de". Defaults to the environment.
+# language = "en"
+
+[server]
+# Address and port to listen on.
+listen = "0.0.0.0:8080"
+# Addresses under which DSM reaches spkfeed. Download and icon links use the
+# entry whose host matches the request; the first one is the default.
+# public_urls = ["https://packages.example.com", "https://packages.example.net"]
+# Reverse proxies whose X-Forwarded-For / X-Forwarded-Proto are trusted.
+# trusted_proxies = ["127.0.0.1/32"]
+# Built-in TLS, for direct exposure without a reverse proxy. Renewed
+# certificates are picked up automatically.
+# Key for signed links, at least 64 hex characters (openssl rand -hex 32).
+# signing_key_file = "/run/secrets/signing_key"
+# [server.tls]
+# cert_file = "/certs/fullchain.pem"
+# key_file = "/certs/privkey.pem"
+# Strict-Transport-Security, on by default with [server.tls]. Turn it on when
+# a reverse proxy terminates HTTPS.
+# hsts = true
+
+[cache]
+dir = "/var/cache/spkfeed"
+# false keeps everything in memory and never writes to disk. Links stay valid
+# over a restart only with server.signing_key_file then.
+# persist = true
+# Reading the sources regularly is off. They are read at the start, after a
+# webhook, on SIGHUP, and when a device asks and the index is older than max_age.
+# refresh_interval = "off"
+# max_age = "1h"                # "off": only start, webhook and SIGHUP
+# Looks again after a webhook, for files attached after the announcement.
+# recheck = ["2m", "10m"]
+
+[limits]
+max_spk_bytes = 2147483648
+requests_per_minute = 120
+downloads_per_minute = 20
+concurrent_downloads = 16
+# How long signed download and icon links stay valid.
+link_ttl = "7d"
+
+# Refresh as soon as Forgejo, Gitea or GitHub sends a push or package event.
+# Use the same secret in the webhook settings of the repository or organization.
+# [webhook]
+# path = "/hooks/refresh"
+# secret_file = "/run/secrets/webhook_secret"
+
+# ---------------------------------------------------------------- sources --
+# Generic package registry of a Forgejo/Gitea user or organization. Upload with
+#   curl --user USER:TOKEN --upload-file pkg.spk \
+#     https://forgejo.example.com/api/packages/OWNER/generic/NAME/VERSION/pkg.spk
+[[source]]
+id = "forgejo"
+kind = "forgejo-packages"
+base_url = "http://git.example.net:3000"
+owner = "example-org"
+# Read-only token (scope read:package). Not needed for public owners.
+token_file = "/run/secrets/source_token"
+# "proxy" (default) streams downloads through spkfeed, so the source stays
+# private and hidden. "redirect" sends clients to public_url instead.
+# download = "proxy"
+# public_url = "https://forgejo.example.com"
+# ca_file = "/certs/internal-ca.pem"
+
+# Release attachments of Forgejo/Gitea repositories.
+# [[source]]
+# id = "releases"
+# kind = "forgejo-releases"
+# base_url = "http://git.example.net:3000"
+# repos = ["owner/repo", "other-owner/*"]
+# prereleases = true
+# token_file = "/run/secrets/source_token"
+
+# Release assets on GitHub (or GitHub Enterprise with api_url).
+# [[source]]
+# id = "github"
+# kind = "github-releases"
+# repos = ["owner/repo"]
+# download = "redirect"
+# token_file = "/run/secrets/github_token"
+
+# A directory with .spk files (searched recursively, symlinks are skipped).
+# [[source]]
+# id = "local"
+# kind = "directory"
+# path = "/srv/spk"
+
+# Options for every source:
+#   beta = true            treat all packages of the source as beta
+#   include = ["pkg"]      only these packages (INFO "package")
+#   exclude = ["pkg"]      never these packages
+#   exclude_versions = ["pkg=1.2.3"]   never this version (also 1.2.3-0001);
+#                                      "pkg=1.2.9*" leaves out 1.2.90, 1.2.91 ... but not 1.2.9
+
+# ------------------------------------------------------------------ feeds --
+# The address to enter in Package Center > Settings > Package Sources is
+# <public URL><path>, plus "/<secret>" for feeds with a secret.
+[[feed]]
+id = "public"
+path = "/"
+sources = ["forgejo"]
+# Beta versions: "channel" (only for devices with beta updates enabled),
+# "always" or "never".
+beta = "channel"
+
+# A private feed: Package Center cannot log in, so the path carries a secret
+# (create one with `spkfeed gen-secret`) and can be limited to networks.
+# [[feed]]
+# id = "private"
+# path = "/private"
+# sources = ["forgejo"]
+# secret_file = "/run/secrets/private_feed"
+# allow_from = ["2001:db8::/32"]

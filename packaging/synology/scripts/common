@@ -1,0 +1,44 @@
+#!/bin/sh
+# Shared by the package scripts. Everything that has to survive package and
+# DSM updates lives in the package's var folder, which DSM keeps on upgrade.
+
+PKG_NAME="${SYNOPKG_PKGNAME:-SPKFeed}"
+PKG_TARGET="${SYNOPKG_PKGDEST:-/var/packages/${PKG_NAME}/target}"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${PKG_NAME}/var}"
+BIN="${PKG_TARGET}/bin/spkfeed"
+CONFIG="${PKG_VAR}/config.toml"
+SECRETS="${PKG_VAR}/secrets"
+LOG="${PKG_VAR}/spkfeed.log"
+
+# Creates what is missing and never replaces what exists, so that the feed
+# address and the settings stay the same across updates.
+prepare_var() {
+  umask 077
+  mkdir -p "$SECRETS" "${PKG_VAR}/packages"
+  chmod 700 "$SECRETS"
+  if [ ! -s "${SECRETS}/private_feed" ]; then
+    "$BIN" gen-secret > "${SECRETS}/private_feed.new" && mv "${SECRETS}/private_feed.new" "${SECRETS}/private_feed"
+  fi
+  if [ ! -s "$CONFIG" ]; then
+    cat > "${CONFIG}.new" <<TOML
+# Settings of SPK Feed. Changes apply while it runs.
+[server]
+listen = "0.0.0.0:8095"
+
+[cache]
+dir = "${PKG_VAR}"
+
+[[source]]
+id = "local"
+kind = "directory"
+path = "${PKG_VAR}/packages"
+
+[[feed]]
+id = "private"
+path = "/private"
+secret_file = "${SECRETS}/private_feed"
+beta = "channel"
+TOML
+    mv "${CONFIG}.new" "$CONFIG"
+  fi
+}

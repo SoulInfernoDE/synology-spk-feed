@@ -1,0 +1,23 @@
+{
+  "SPKFeed.js": {
+    "SYNO.SDS.SPKFeed.Application": {
+      "type": "app",
+      "title": "app:title",
+      "desc": "app:desc",
+      "appWindow": "SYNO.SDS.SPKFeed.MainWindow",
+      "icon": "images/icon_{0}.png",
+      "allowMultiInstance": false,
+      "allowStandalone": true,
+      "allUsers": false,
+      "texts": "texts",
+      "preloadTexts": ["app:title"],
+      "depend": ["SYNO.SDS.SPKFeed.MainWindow"]
+    },
+    "SYNO.SDS.SPKFeed.MainWindow": {
+      "type": "lib",
+      "title": "app:title",
+      "icon": "images/icon_{0}.png",
+      "texts": "texts"
+    }
+  }
+}

@@ -1,0 +1,651 @@
+/* SPK Feed web interface. Plain JavaScript without external files, so it works
+ * on a NAS without internet access. All texts come from i18n/ (English is the
+ * base and the fallback); data is only ever inserted as text. */
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // Texts
+  // ---------------------------------------------------------------------------
+
+  const I18N = { lang: "en", base: {}, cat: {} };
+  const LANGS = { en: true, de: true };
+  const DSM_LANGS = { enu: "en", ger: "de" };
+
+  function detectLang() {
+    const asked = new URLSearchParams(location.search).get("lang");
+    if (asked && LANGS[asked]) return asked;
+    try {
+      const dsm = window.parent && window.parent.SYNO && window.parent.SYNO.SDS &&
+        window.parent.SYNO.SDS.Session && window.parent.SYNO.SDS.Session.lang;
+      if (dsm && dsm !== "def") return DSM_LANGS[dsm] || "en";
+    } catch (e) { /* not inside DSM */ }
+    const base = (navigator.language || "en").toLowerCase().slice(0, 2);
+    return LANGS[base] ? base : "en";
+  }
+
+  async function loadTexts() {
+    I18N.lang = detectLang();
+    I18N.base = await fetch("i18n/en.json", { cache: "no-store" }).then((r) => r.json());
+    I18N.cat = I18N.base;
+    if (I18N.lang !== "en") {
+      try {
+        I18N.cat = await fetch("i18n/" + I18N.lang + ".json", { cache: "no-store" }).then((r) => r.json());
+      } catch (e) { I18N.cat = I18N.base; }
+    }
+    document.documentElement.lang = I18N.lang;
+  }
+
+  function t(key, vars) {
+    let s = I18N.cat[key];
+    if (s === undefined) s = I18N.base[key];
+    if (s === undefined) s = key;
+    if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
+    return s;
+  }
+
+  function fmtDate(epoch) {
+    if (!epoch) return "–";
+    return new Intl.DateTimeFormat(I18N.lang, { dateStyle: "medium", timeStyle: "short" })
+      .format(new Date(epoch * 1000));
+  }
+
+  // ---------------------------------------------------------------------------
+  // DOM helpers
+  // ---------------------------------------------------------------------------
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (v === true) node.setAttribute(k, "");
+      else node.setAttribute(k, v);
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c === undefined || c === null || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+
+  function fill(node, ...kids) {
+    node.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+  }
+
+  function button(label, opts) {
+    opts = opts || {};
+    return el("button", {
+      type: "button",
+      class: "btn " + (opts.kind || "secondary") + (opts.extra ? " " + opts.extra : ""),
+      onclick: opts.onclick,
+      disabled: opts.disabled
+    }, label);
+  }
+
+  let toastTimer = null;
+  function toast(text, bad) {
+    const node = document.getElementById("toast");
+    node.textContent = text;
+    node.className = "toast" + (bad ? " bad" : "");
+    node.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { node.hidden = true; }, 3500);
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      const area = el("textarea", {}, text);
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    toast(t("toast.copied"));
+  }
+
+  const WAVES = '<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg"><g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="7"><path d="M51.3 52.3A18 18 0 0 1 76.7 52.3"/><path d="M41.4 42.4A32 32 0 0 1 86.6 42.4"/><path d="M31.5 32.5A46 46 0 0 1 96.5 32.5"/></g></svg>';
+
+  function svg(markup, cls) {
+    const holder = el("span");
+    holder.innerHTML = markup; // constant markup only, never data
+    const node = holder.firstChild;
+    if (cls) node.setAttribute("class", cls);
+    return node;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Talking to spkfeed and to DSM
+  // ---------------------------------------------------------------------------
+
+  function synoToken() {
+    try { return window.parent.SYNO.SDS.Session.SynoToken || ""; } catch (e) { return ""; }
+  }
+
+  async function api(action, params) {
+    const headers = { "X-SPKFeed": "1", "Content-Type": "application/json" };
+    const token = synoToken();
+    if (token) headers["X-SYNO-TOKEN"] = token;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 60000);
+    try {
+      const res = await fetch("api.cgi", {
+        method: "POST", headers: headers, credentials: "same-origin", signal: abort.signal,
+        body: JSON.stringify(Object.assign({ action: action }, params || {}))
+      });
+      return await res.json();
+    } catch (e) {
+      return { ok: false, error: "network" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // DSM's own web API, with the session of the signed-in administrator.
+  async function dsm(apiName, method, version, params) {
+    const body = new URLSearchParams({ api: apiName, method: method, version: String(version) });
+    for (const [k, v] of Object.entries(params || {})) body.set(k, JSON.stringify(v));
+    const res = await fetch("/webapi/entry.cgi", {
+      method: "POST", credentials: "same-origin", body: body,
+      headers: { "X-SYNO-TOKEN": synoToken() }
+    });
+    return res.json();
+  }
+
+  function errText(answer) {
+    const code = (answer && answer.error) || "unknown";
+    const text = t("err." + code);
+    const message = text === "err." + code ? t("err.unknown") : text;
+    return answer && answer.detail ? message + " (" + answer.detail + ")" : message;
+  }
+
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+
+  const S = {
+    tab: "overview",
+    data: null,
+    wizard: null
+  };
+
+  const KINDS = ["forgejo-releases", "github-releases", "forgejo-packages", "directory"];
+  const RELEASES = { "forgejo-releases": true, "github-releases": true };
+
+  function freshWizard() {
+    const s = JSON.parse(JSON.stringify(S.data.settings));
+    if (!S.data.configured) {
+      s.kind = "forgejo-releases";
+      s.path = "";
+      s.private = true;
+      s.beta = "channel";
+    }
+    if (!s.beta) s.beta = "channel";
+    if (!s.max_age || s.max_age === "off") s.max_age = s.max_age || "1h";
+    return {
+      step: 1,
+      s: s,
+      token: "",
+      repos: null,
+      files: null,
+      busy: false,
+      error: null,
+      newRepo: ""
+    };
+  }
+
+  async function load() {
+    const answer = await api("state");
+    if (!answer.ok) {
+      fill(view(), el("div", { class: "card" },
+        el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("err.title")), errText(answer)))));
+      return false;
+    }
+    S.data = answer;
+    return true;
+  }
+
+  function view() { return document.getElementById("view"); }
+
+  // ---------------------------------------------------------------------------
+  // Frame: tabs, health, theme
+  // ---------------------------------------------------------------------------
+
+  function renderTabs() {
+    const tabs = [["overview", t("tab.overview")], ["setup", t("tab.setup")], ["log", t("tab.log")]];
+    fill(document.getElementById("tabs"), tabs.map(([id, label]) => el("button", {
+      type: "button", class: "tab", role: "tab", "aria-selected": String(S.tab === id),
+      onclick: () => go(id)
+    }, label)));
+  }
+
+  function renderHealth() {
+    const pill = document.getElementById("health");
+    const d = S.data;
+    if (!d) { pill.hidden = true; return; }
+    const failing = ((d.status && d.status.sources) || []).some((s) => s.error);
+    let cls = "pill", text = t("health.ok");
+    if (!d.configured) { cls = "pill warn"; text = t("health.setup"); }
+    else if (failing) { cls = "pill bad"; text = t("health.source"); }
+    pill.className = cls;
+    pill.textContent = text;
+    pill.hidden = false;
+  }
+
+  const THEME_ICONS = {
+    auto: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18V3z"/><path d="M12 3a9 9 0 0 1 0 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    light: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    dark: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>'
+  };
+
+  function renderThemeButton() {
+    const btn = document.getElementById("theme");
+    const pref = window.spkfeedTheme.get();
+    btn.replaceChildren(svg(THEME_ICONS[pref]));
+    btn.title = t("theme." + pref);
+    btn.setAttribute("aria-label", t("theme." + pref));
+    btn.onclick = () => {
+      const next = { auto: "light", light: "dark", dark: "auto" }[pref];
+      window.spkfeedTheme.set(next);
+      renderThemeButton();
+    };
+  }
+
+  async function go(tab) {
+    S.tab = tab;
+    if (tab === "setup") S.wizard = freshWizard();
+    render();
+  }
+
+  function render() {
+    renderTabs();
+    renderHealth();
+    if (S.tab === "overview") renderOverview();
+    else if (S.tab === "setup") renderWizard();
+    else renderLog();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Overview
+  // ---------------------------------------------------------------------------
+
+  function addresses() {
+    const d = S.data;
+    const path = d.feed_path;
+    const list = [];
+    for (const url of d.settings.public_urls || []) {
+      list.push({ label: t("addr.internet"), url: url.replace(/\/+$/, "") + path });
+    }
+    list.push({ label: t("addr.lan"), url: location.protocol.replace("https", "http") + "//" + location.hostname + ":" + d.settings.port + path });
+    return list;
+  }
+
+  function addressRow(item) {
+    const secretAt = item.url.indexOf("/private/");
+    const code = secretAt >= 0
+      ? el("code", {}, item.url.slice(0, secretAt + 9), el("span", { class: "secret" }, item.url.slice(secretAt + 9)))
+      : el("code", {}, item.url);
+    return el("div", { class: "address" },
+      el("span", { class: "label" }, item.label), code,
+      button(t("btn.copy"), { kind: "ghost", extra: "copy", onclick: () => copy(item.url) }));
+  }
+
+  async function addToPackageCenter(btn) {
+    const d = S.data;
+    const url = "http://127.0.0.1:" + d.settings.port + d.feed_path;
+    btn.disabled = true;
+    try {
+      const listed = await dsm("SYNO.Core.Package.Feed", "list", 1, {});
+      const items = (listed && listed.data && listed.data.items) || [];
+      if (items.some((i) => i.feed === url)) {
+        toast(t("toast.already_added"));
+        return;
+      }
+      const added = await dsm("SYNO.Core.Package.Feed", "add", 1,
+        { list: JSON.stringify({ name: "SPK Feed", feed: url }) });
+      if (added && added.success) toast(t("toast.added"));
+      else toast(t("err.dsm"), true);
+    } catch (e) {
+      toast(t("err.dsm"), true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function groupPackages(list) {
+    const by = new Map();
+    for (const p of list) {
+      if (!by.has(p.package)) by.set(p.package, []);
+      by.get(p.package).push(p);
+    }
+    const groups = [];
+    for (const [name, versions] of by) {
+      versions.sort((a, b) => compareVersions(b.version, a.version));
+      const archs = new Set();
+      for (const v of versions) for (const a of v.archs || []) archs.add(a);
+      groups.push({ package: name, newest: versions[0], count: versions.length, archs: [...archs] });
+    }
+    groups.sort((a, b) => a.newest.name.localeCompare(b.newest.name));
+    return groups;
+  }
+
+  function compareVersions(a, b) {
+    const pa = String(a).split(/[.-]/), pb = String(b).split(/[.-]/);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] || "0", y = pb[i] || "0";
+      const nx = Number(x), ny = Number(y);
+      const c = !isNaN(nx) && !isNaN(ny) ? nx - ny : x.localeCompare(y);
+      if (c) return c;
+    }
+    return 0;
+  }
+
+  function renderOverview() {
+    const d = S.data;
+    const status = d.status || { packages: [], sources: [], left_out: [] };
+    if (!d.configured) {
+      fill(view(), el("div", { class: "stack" },
+        el("section", { class: "hero" }, svg(WAVES, "waves"),
+          el("h1", {}, t("welcome.title")),
+          el("p", {}, t("welcome.text")),
+          el("div", { class: "actions" }, button(t("welcome.start"), { kind: "primary", onclick: () => go("setup") }))),
+        el("div", { class: "grid-3" },
+          [1, 2, 3].map((n) => el("div", { class: "card" },
+            el("h2", {}, t("welcome.p" + n + "_title")), el("p", { class: "sub" }, t("welcome.p" + n)))))));
+      return;
+    }
+    const groups = groupPackages(status.packages || []);
+    const errors = (status.sources || []).filter((s) => s.error);
+    const addBtn = button(t("btn.add_here"), { kind: "ghost", onclick: (e) => addToPackageCenter(e.currentTarget) });
+    fill(view(), el("div", { class: "stack" },
+      el("section", { class: "hero" }, svg(WAVES, "waves"),
+        el("h1", {}, t("hero.title")),
+        el("p", {}, d.settings.private ? t("hero.private") : t("hero.public")),
+        addresses().map(addressRow),
+        el("div", { class: "actions" }, addBtn,
+          button(t("btn.settings"), { kind: "ghost", onclick: () => go("setup") }))),
+      errors.map((e) => el("div", { class: "notice bad" },
+        el("div", {}, el("b", {}, t("notice.source_failed")), e.error))),
+      el("div", { class: "grid-3" },
+        stat(groups.length, t("stat.packages")),
+        stat((status.packages || []).length, t("stat.files")),
+        stat(status.changed ? fmtDate(status.changed) : "–", t("stat.changed"))),
+      el("section", { class: "card" },
+        el("h2", {}, t("packages.title")),
+        el("p", { class: "sub" }, t("packages.sub")),
+        groups.length
+          ? el("div", { class: "packages" }, groups.map(packageRow))
+          : el("div", { class: "empty" }, el("strong", {}, t("packages.empty")), t("packages.empty_hint"))),
+      (status.left_out || []).length
+        ? el("section", { class: "card" },
+          el("h2", {}, t("left_out.title")),
+          el("p", { class: "sub" }, t("left_out.sub")),
+          el("div", { class: "chips" }, status.left_out.map((p) => el("span", { class: "chip" }, p.package + " " + p.version))))
+        : null,
+      el("p", { class: "muted small" }, t("footer.version", { version: d.version }))));
+  }
+
+  function stat(value, label) {
+    return el("div", { class: "card stat" }, el("span", { class: "value" }, value), el("span", { class: "label" }, label));
+  }
+
+  function packageRow(g) {
+    const n = g.newest;
+    return el("div", { class: "package" },
+      el("div", { class: "glyph", "aria-hidden": "true" }, (n.name || g.package).slice(0, 1).toUpperCase()),
+      el("div", {},
+        el("div", { class: "name" }, n.name || g.package),
+        el("div", { class: "meta" }, g.count > 1 ? t("packages.versions", { n: g.count }) : t("packages.one_version"))),
+      el("div", { class: "right" },
+        n.beta ? el("span", { class: "tag beta" }, "BETA") : null,
+        g.archs.slice(0, 3).map((a) => el("span", { class: "tag" }, a)),
+        el("span", { class: "tag version" }, n.version)));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Assistant
+  // ---------------------------------------------------------------------------
+
+  function renderWizard() {
+    const w = S.wizard;
+    const steps = [t("step.source"), t("step.connection"), t("step.options")];
+    const body = w.step === 1 ? stepSource() : w.step === 2 ? stepConnection() : stepOptions();
+    fill(view(), el("section", { class: "card" },
+      el("div", { class: "steps" }, steps.map((label, i) => el("div", {
+        class: "step" + (w.step === i + 1 ? " active" : "") + (w.step > i + 1 ? " done" : "")
+      }, el("span", { class: "num" }, i + 1), label))),
+      body,
+      w.error ? el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("err.title")), w.error)) : null,
+      el("div", { class: "footer-actions" },
+        w.step > 1 ? button(t("btn.back"), { onclick: () => { w.step--; w.error = null; renderWizard(); } }) : el("span"),
+        w.step < 3
+          ? button(t("btn.next"), { kind: "primary", onclick: next })
+          : button(w.busy ? t("btn.saving") : t("btn.save"), { kind: "primary", disabled: w.busy, onclick: save }))));
+  }
+
+  function next() {
+    const w = S.wizard;
+    w.error = null;
+    if (w.step === 2) {
+      const s = w.s;
+      if (s.kind !== "directory" && s.kind !== "github-releases" && !/^https?:\/\/[^\s/]+/.test(s.url || "")) {
+        w.error = t("err.bad_url");
+      } else if (RELEASES[s.kind] && !(s.repos || []).length) {
+        w.error = t("err.no_repos");
+      } else if (s.kind === "forgejo-packages" && !s.owner) {
+        w.error = t("err.owner_needed");
+      } else if (s.kind === "directory" && !s.path) {
+        w.error = t("err.no_path");
+      }
+      if (w.error) { renderWizard(); return; }
+    }
+    w.step++;
+    renderWizard();
+  }
+
+  function stepSource() {
+    const w = S.wizard;
+    return el("div", {},
+      el("h2", {}, t("source.title")),
+      el("p", { class: "sub" }, t("source.sub")),
+      el("div", { class: "choices" }, KINDS.map((k) => el("button", {
+        type: "button", class: "choice", "aria-pressed": String(w.s.kind === k),
+        onclick: () => { w.s.kind = k; w.repos = null; renderWizard(); }
+      }, el("b", {}, t("kind." + k)), el("span", {}, t("kind." + k + ".hint"))))));
+  }
+
+  function input(attrs, get, set) {
+    return el("input", Object.assign({ value: get() || "", oninput: (e) => set(e.target.value) }, attrs));
+  }
+
+  function field(label, control, hint) {
+    return el("div", { class: "field" }, el("label", {}, label), control, hint ? el("span", { class: "hint" }, hint) : null);
+  }
+
+  function stepConnection() {
+    const w = S.wizard, s = w.s;
+    const parts = [el("h2", {}, t("conn.title")), el("p", { class: "sub" }, t("conn.sub." + s.kind))];
+    if (s.kind === "directory") {
+      parts.push(field(t("conn.path"), input({ type: "text", placeholder: "/volume1/packages" }, () => s.path, (v) => { s.path = v.trim(); }), t("conn.path_hint")));
+    } else {
+      if (s.kind === "github-releases") {
+        parts.push(field(t("conn.owner"), input({ type: "text", placeholder: "octocat" }, () => s.owner, (v) => { s.owner = v.trim(); }), t("conn.owner_hint_github")));
+      } else {
+        parts.push(field(t("conn.url"), input({ type: "url", placeholder: "https://git.example.com" }, () => s.url, (v) => { s.url = v.trim(); }), t("conn.url_hint")));
+      }
+      if (s.kind === "forgejo-packages") {
+        parts.push(field(t("conn.owner"), input({ type: "text" }, () => s.owner, (v) => { s.owner = v.trim(); }), t("conn.owner_hint")));
+      }
+      parts.push(field(t("conn.token"),
+        input({ type: "password", autocomplete: "off", placeholder: S.data.token_set ? t("conn.token_kept") : "" }, () => w.token, (v) => { w.token = v; }),
+        t("conn.token_hint." + (s.kind === "github-releases" ? "github" : "forgejo"))));
+    }
+    parts.push(el("div", { class: "row check" },
+      button(w.busy ? t("btn.checking") : t("btn.check"), { kind: "secondary", disabled: w.busy, onclick: discover }),
+      w.busy ? el("span", { class: "spinner" }) : null));
+    if (s.kind === "directory" && w.files !== null) {
+      parts.push(el("div", { class: "notice good" }, el("div", {}, t("conn.files", { n: w.files }))));
+    }
+    if (RELEASES[s.kind]) parts.push(repoPicker());
+    return el("div", {}, parts);
+  }
+
+  async function discover() {
+    const w = S.wizard, s = w.s;
+    w.busy = true; w.error = null; renderWizard();
+    const answer = await api("discover", { kind: s.kind, url: s.url, owner: s.owner, path: s.path, token: w.token || null });
+    w.busy = false;
+    if (!answer.ok) {
+      w.error = errText(answer);
+    } else if (s.kind === "directory") {
+      w.files = answer.files;
+    } else {
+      w.repos = answer.repos || [];
+      if (!(s.repos || []).length) s.repos = w.repos.filter((r) => r.spk).map((r) => r.name);
+      if (!w.repos.length) w.error = t("conn.no_repos");
+    }
+    renderWizard();
+  }
+
+  function repoPicker() {
+    const w = S.wizard, s = w.s;
+    const chosen = new Set(s.repos || []);
+    const toggle = (name, on) => {
+      if (on) chosen.add(name); else chosen.delete(name);
+      s.repos = [...chosen];
+    };
+    const rows = [];
+    if (w.repos) {
+      const owners = [...new Set(w.repos.filter((r) => r.spk).map((r) => r.name.split("/")[0]))];
+      if (owners.length) {
+        rows.push(el("div", { class: "row" }, el("span", { class: "muted small" }, t("repos.all_of")),
+          owners.map((o) => button(o + "/*", {
+            extra: "small", onclick: () => { toggle(o + "/*", !chosen.has(o + "/*")); renderWizard(); }
+          }))));
+      }
+      rows.push(el("div", { class: "repos" }, w.repos.map((r) => el("label", { class: "repo" + (r.spk ? " spk" : "") },
+        el("input", { type: "checkbox", checked: chosen.has(r.name), onchange: (e) => toggle(r.name, e.target.checked) }),
+        el("span", {}, r.name),
+        el("span", { class: "right" },
+          r.spk ? el("span", { class: "tag beta" }, "SPK") : el("span", { class: "muted small" }, t("repos.no_spk")),
+          r.latest ? el("span", { class: "tag" }, r.latest) : null)))));
+    }
+    const extra = el("div", { class: "row" },
+      input({ type: "text", placeholder: "owner/name" }, () => w.newRepo, (v) => { w.newRepo = v.trim(); }),
+      button(t("btn.add"), {
+        extra: "small", onclick: () => {
+          if (/^[\w.-]+\/(\*|[\w.-]+)$/.test(w.newRepo)) { toggle(w.newRepo, true); w.newRepo = ""; renderWizard(); }
+          else toast(t("err.bad_repo"), true);
+        }
+      }));
+    return el("div", { class: "field" },
+      el("label", {}, t("repos.title")),
+      rows,
+      el("div", { class: "chips" }, [...chosen].map((name) => el("span", { class: "chip" }, name,
+        el("button", { type: "button", "aria-label": t("btn.remove"), onclick: () => { toggle(name, false); renderWizard(); } }, "×")))),
+      extra,
+      el("span", { class: "hint" }, t("repos.hint")));
+  }
+
+  function chipEditor(label, list, placeholder, hint, check) {
+    const box = { value: "" };
+    return el("div", { class: "field" },
+      el("label", {}, label),
+      el("div", { class: "chips" }, list.map((v, i) => el("span", { class: "chip" }, v,
+        el("button", { type: "button", "aria-label": t("btn.remove"), onclick: () => { list.splice(i, 1); renderWizard(); } }, "×")))),
+      el("div", { class: "row" },
+        input({ type: "text", placeholder: placeholder }, () => box.value, (v) => { box.value = v.trim(); }),
+        button(t("btn.add"), {
+          extra: "small", onclick: () => {
+            if (!box.value) return;
+            if (check && !check(box.value)) { toast(t("err.bad_entry"), true); return; }
+            list.push(box.value); renderWizard();
+          }
+        })),
+      hint ? el("span", { class: "hint" }, hint) : null);
+  }
+
+  function switchRow(label, hint, get, set) {
+    return el("label", { class: "switch" },
+      el("input", { type: "checkbox", checked: get(), onchange: (e) => set(e.target.checked) }),
+      el("div", {}, el("b", {}, label), el("span", {}, hint)));
+  }
+
+  function stepOptions() {
+    const s = S.wizard.s;
+    s.public_urls = s.public_urls || [];
+    s.exclude_versions = s.exclude_versions || [];
+    s.trusted_proxies = s.trusted_proxies || [];
+    const parts = [el("h2", {}, t("opt.title")), el("p", { class: "sub" }, t("opt.sub"))];
+    if (RELEASES[s.kind]) {
+      parts.push(switchRow(t("opt.prereleases"), t("opt.prereleases_hint"), () => s.prereleases, (v) => { s.prereleases = v; }));
+    }
+    parts.push(field(t("opt.beta"), el("div", { class: "segmented", role: "group" }, ["channel", "always", "never"].map((b) =>
+      el("button", { type: "button", "aria-pressed": String(s.beta === b), onclick: () => { s.beta = b; renderWizard(); } }, t("beta." + b)))),
+    t("beta." + s.beta + ".hint")));
+    parts.push(switchRow(t("opt.private"), t("opt.private_hint"), () => s.private, (v) => { s.private = v; }));
+    parts.push(chipEditor(t("opt.exclude"), s.exclude_versions, "AdvancedACME=0.1.9*", t("opt.exclude_hint"),
+      (v) => /^[A-Za-z0-9._-]+=[A-Za-z0-9._+~-]+\*?$/.test(v)));
+    parts.push(chipEditor(t("opt.public"), s.public_urls, "https://packages.example.com", t("opt.public_hint"),
+      (v) => /^https?:\/\/[^\s]+$/.test(v)));
+    parts.push(el("details", { class: "more" }, el("summary", {}, t("opt.more")),
+      field(t("opt.port"), input({ type: "number", min: "1024", max: "65535" }, () => String(s.port || 8095), (v) => { s.port = Number(v) || 8095; }), t("opt.port_hint")),
+      chipEditor(t("opt.proxies"), s.trusted_proxies, "127.0.0.1/32", t("opt.proxies_hint"), (v) => /^[0-9a-fA-F.:]+\/\d{1,3}$/.test(v)),
+      field(t("opt.max_age"), input({ type: "text" }, () => s.max_age, (v) => { s.max_age = v.trim(); }), t("opt.max_age_hint"))));
+    return el("div", {}, parts);
+  }
+
+  async function save() {
+    const w = S.wizard;
+    w.busy = true; w.error = null; renderWizard();
+    const answer = await api("save", { settings: w.s, token: w.token ? w.token : null });
+    w.busy = false;
+    if (!answer.ok) {
+      w.error = errText(answer);
+      renderWizard();
+      return;
+    }
+    toast(answer.restart_needed ? t("toast.saved_restart") : t("toast.saved"));
+    await load();
+    // Give the service a moment to read its sources before showing them.
+    setTimeout(async () => { if (S.tab === "overview" && await load()) render(); }, 4000);
+    go("overview");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Log
+  // ---------------------------------------------------------------------------
+
+  async function renderLog() {
+    fill(view(), el("section", { class: "card" }, el("h2", {}, t("log.title")), el("span", { class: "spinner" })));
+    const answer = await api("log");
+    if (S.tab !== "log") return;
+    const lines = (answer.ok && answer.lines) || [];
+    fill(view(), el("section", { class: "card" },
+      el("div", { class: "row" }, el("h2", {}, t("log.title")), el("span", { style: "flex:1" }),
+        button(t("btn.refresh"), { extra: "small", onclick: renderLog })),
+      el("p", { class: "sub" }, t("log.sub")),
+      lines.length
+        ? el("pre", { class: "log" }, lines.map((line) => {
+          const level = (line.match(/\b(WARN|ERROR)\b/) || [])[1] || "";
+          return el("div", { class: level }, line);
+        }))
+        : el("div", { class: "empty" }, t("log.empty"))));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Start
+  // ---------------------------------------------------------------------------
+
+  (async function start() {
+    await loadTexts();
+    renderThemeButton();
+    if (await load()) {
+      if (!S.data.configured) S.tab = "overview";
+      render();
+    }
+  })();
+})();

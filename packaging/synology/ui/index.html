@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPK Feed</title>
+  <link rel="icon" href="images/icon_32.png">
+  <link rel="stylesheet" href="app.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="images/icon_64.png" alt="" width="30" height="30">
+      <span class="brand-name">SPK Feed</span>
+      <span id="health" class="pill" hidden></span>
+    </div>
+    <nav class="tabs" id="tabs" role="tablist"></nav>
+    <div class="tools">
+      <button type="button" id="theme" class="icon-btn" aria-label="Theme"></button>
+    </div>
+  </header>
+  <main id="view" class="view" aria-live="polite"></main>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+target
+.git
+assets
+deploy
+packaging
+docs
+tests
+*.md

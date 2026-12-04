@@ -1,0 +1,1 @@
+Your own package source for Package Center: offers the SPK files of your Forgejo, Gitea or GitHub releases or of a folder to your Synology devices, with updates in Package Center.
