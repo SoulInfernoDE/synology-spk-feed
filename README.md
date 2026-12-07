@@ -4,7 +4,9 @@
   <img src="assets/logo.svg" width="128" alt="SPK Feed logo: an open package with feed waves above it">
 </p>
 
-[Deutsch](README.de.md)
+<p align="center">
+  <a href="README.de.md">Deutsch</a>
+</p>
 
 *Unofficial project, not affiliated with or endorsed by Synology Inc.*
 
