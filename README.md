@@ -22,13 +22,29 @@ its own app, as a Docker container (for example in Synology Container Manager), 
 service in an LXC container or VM, or it can export a static feed for any web
 host.
 
+## Why spkfeed
+
+- **Written in Rust:** memory-safe and compiled to one static binary of about
+  11 MB that needs no interpreter, separate web server or database. Classic
+  package servers such as spkrepo (Python and PostgreSQL) or SSPKS (PHP) need
+  an interpreter and a web server.
+- **Lean:** about 8 MB of memory while running. The Docker image is about 5 MB
+  to download, the DSM package about 5 MB.
+- **Fast:** the package list is kept in memory, so a feed answer takes well
+  under a millisecond (about 0.3 ms measured locally).
+
 ## Who it is for
 
 For developers and small groups who already keep their SPKs somewhere, in a
 package registry, in releases or in a directory, and only need a package source
 in front of it. spkfeed reads and filters; it does not store, accept, review or
-approve packages. If you need uploads, accounts or an approval step, use a
-package server such as [spkrepo](https://github.com/SynoCommunity/spkrepo).
+approve packages. If you need checks, uploads, accounts or an approval step,
+use a full package registry such as Smart NAS Depot, by the same author, or
+[spkrepo](https://github.com/SynoCommunity/spkrepo).
+
+<p align="center">
+  <a href="https://github.com/SoulInfernoDE/synology-nas-depot"><img src="assets/nas-depot.svg" width="400" alt="Smart NAS Depot: the full package registry with checks and approval"></a>
+</p>
 
 ## Features
 

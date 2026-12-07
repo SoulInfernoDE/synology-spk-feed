@@ -23,14 +23,30 @@ Manager),
 als systemd-Dienst in einem LXC-Container oder einer VM, oder es exportiert
 einen statischen Feed für einen beliebigen Webspace.
 
+## Warum spkfeed
+
+- **In Rust geschrieben:** speichersicher und zu einem einzigen statischen
+  Programm von etwa 11 MB übersetzt, das weder Interpreter noch eigenen
+  Webserver oder Datenbank braucht. Klassische Paketserver wie spkrepo (Python
+  und PostgreSQL) oder SSPKS (PHP) brauchen einen Interpreter und einen
+  Webserver.
+- **Schlank:** etwa 8 MB Arbeitsspeicher im Betrieb. Das Docker-Image ist zum
+  Herunterladen etwa 5 MB groß, das DSM-Paket ebenfalls etwa 5 MB.
+- **Flott:** Die Paketliste liegt im Arbeitsspeicher, eine Antwort des Feeds
+  dauert deutlich unter einer Millisekunde (lokal gemessen etwa 0,3 ms).
+
 ## Für wen es gedacht ist
 
 Für Entwickler und kleine Gruppen, deren SPKs schon irgendwo liegen, in einer
 Paket-Registry, in Releases oder in einem Verzeichnis, und die davor nur noch
 eine Paketquelle brauchen. spkfeed liest und filtert; es speichert keine Pakete,
-nimmt keine an und prüft oder gibt keine frei. Wer Uploads, Konten oder eine
-Freigabe braucht, nimmt einen Paketserver wie
-[spkrepo](https://github.com/SynoCommunity/spkrepo).
+nimmt keine an und prüft oder gibt keine frei. Wer Prüfungen, Uploads, Konten
+oder eine Freigabe braucht, nimmt eine vollständige Paket-Registry wie Smart NAS
+Depot vom selben Autor oder [spkrepo](https://github.com/SynoCommunity/spkrepo).
+
+<p align="center">
+  <a href="https://github.com/SoulInfernoDE/synology-nas-depot"><img src="assets/nas-depot.de.svg" width="400" alt="Smart NAS Depot: die vollständige Paket-Registry mit Prüfung und Freigabe"></a>
+</p>
 
 ## Funktionen
 
