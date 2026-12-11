@@ -141,6 +141,16 @@ settings, the token and the feed secret live in the package's data folder,
 which DSM keeps when SPK Feed or DSM itself is updated, so the feed address
 never changes. Only DSM administrators can open the app and change settings.
 
+Sources: the *Sources* tab lists every source with its repositories; each can be
+changed or removed, and further ones added, for example a Forgejo and a GitHub
+account side by side. Each source keeps its own token. When a source leaves
+releases out only because they are marked as pre-releases, the overview and the
+list say so and offer to use pre-releases; the assistant switches them on by
+itself when the chosen repositories have SPK files only in pre-releases. Without
+a token GitHub allows 60 requests an hour: the assistant checks the most recently
+changed repositories first and says when the limit is reached. Options for the
+whole feed are in the *Settings* tab.
+
 From outside: *Reach from outside* in the overview asks for a name of your
 domain, adds a rule to the DSM reverse proxy (HTTPS on port 443 for that name to
 SPK Feed), makes `https://name` the first address of the feed and trusts the

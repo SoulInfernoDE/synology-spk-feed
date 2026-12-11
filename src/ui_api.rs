@@ -6,7 +6,7 @@
 //! of another site, which protects against cross-site requests. A token is
 //! accepted and stored, but never sent back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::{BetaPolicy, Config, SourceKind};
-use crate::setup;
+use crate::setup::{self, SourceFields};
 
 const MAX_BODY: usize = 64 * 1024;
 const AUTH_CGI: &str = "/usr/syno/synoman/webman/modules/authenticate.cgi";
@@ -27,12 +27,17 @@ const TOKEN: &str = "source_token";
 const FEED_SECRET: &str = "private_feed";
 const LOG: &str = "spkfeed.log";
 const STATUS: &str = "status.json";
+/// GitHub API requests the search leaves for the service.
+const GITHUB_RESERVE: usize = 15;
 
 /// What the interface can change. Mirrors the `SPKFEED_*` variables, so the
 /// package and the container are set up the same way.
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// All sources. The single-source fields below mirror the first one, for
+    /// older pages; a request without `sources` sets that one source.
+    pub sources: Vec<SourceFields>,
     pub kind: String,
     pub url: String,
     pub repos: Vec<String>,
@@ -66,6 +71,7 @@ impl Settings {
                 .map_or_else(|| "off".to_owned(), |d| duration_text(d.as_secs())),
             ..Self::default()
         };
+        s.sources = config.sources.iter().map(source_fields).collect();
         if let Some(source) = config.sources.first() {
             s.exclude_versions = source.exclude_versions.iter().cloned().collect();
             match &source.kind {
@@ -147,6 +153,112 @@ impl Settings {
         }
         v
     }
+}
+
+/// One configured source as the interface shows it.
+fn source_fields(source: &crate::config::SourceConfig) -> SourceFields {
+    let mut f = SourceFields {
+        id: source.id.clone(),
+        exclude_versions: source.exclude_versions.iter().cloned().collect(),
+        ..SourceFields::default()
+    };
+    match &source.kind {
+        SourceKind::ForgejoReleases {
+            base_url,
+            repos,
+            prereleases,
+            ..
+        } => {
+            f.kind = "forgejo-releases".into();
+            f.url.clone_from(base_url);
+            f.repos.clone_from(repos);
+            f.prereleases = *prereleases;
+        }
+        SourceKind::ForgejoPackages {
+            base_url, owner, ..
+        } => {
+            f.kind = "forgejo-packages".into();
+            f.url.clone_from(base_url);
+            f.owner.clone_from(owner);
+        }
+        SourceKind::GithubReleases {
+            api_url,
+            repos,
+            prereleases,
+            ..
+        } => {
+            f.kind = "github-releases".into();
+            if api_url != "https://api.github.com" {
+                f.url.clone_from(api_url);
+            }
+            f.repos.clone_from(repos);
+            f.prereleases = *prereleases;
+        }
+        SourceKind::Directory { path } => {
+            f.kind = "directory".into();
+            f.path = path.display().to_string();
+        }
+    }
+    f
+}
+
+/// File name of the token of a source. The first source of earlier versions
+/// keeps its file.
+fn token_name(id: &str) -> String {
+    if id == "source" {
+        TOKEN.to_owned()
+    } else {
+        format!("{TOKEN}-{id}")
+    }
+}
+
+/// The sources of a request, each with a unique id. Ids the page sent are kept,
+/// so tokens and cached files stay with their source; others get a free one.
+fn requested_sources(settings: &Settings) -> Vec<SourceFields> {
+    let mut list = if settings.sources.is_empty() {
+        vec![SourceFields {
+            id: "source".into(),
+            kind: settings.kind.clone(),
+            url: settings.url.clone(),
+            repos: settings.repos.clone(),
+            owner: settings.owner.clone(),
+            path: settings.path.clone(),
+            prereleases: settings.prereleases,
+            exclude_versions: settings.exclude_versions.clone(),
+        }]
+    } else {
+        settings.sources.clone()
+    };
+    let valid = |id: &str| {
+        !id.is_empty()
+            && id.len() <= 40
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let mut used = BTreeSet::new();
+    for source in &mut list {
+        if !valid(&source.id) || !used.insert(source.id.clone()) {
+            source.id.clear();
+        }
+    }
+    for source in &mut list {
+        if source.id.is_empty() {
+            let id = (1..)
+                .map(|n| {
+                    if n == 1 {
+                        "source".to_owned()
+                    } else {
+                        format!("source-{n}")
+                    }
+                })
+                .find(|id| !used.contains(id))
+                .unwrap_or_default();
+            used.insert(id.clone());
+            source.id = id;
+        }
+    }
+    list
 }
 
 fn duration_text(seconds: u64) -> String {
@@ -331,6 +443,14 @@ fn state(var: &Path) -> Result<Value, String> {
         "configured": var.join(CONFIGURED).exists(),
         "settings": settings,
         "token_set": read_trimmed(&var.join(setup::SECRETS).join(TOKEN)).is_some(),
+        "tokens_set": settings
+            .sources
+            .iter()
+            .map(|s| {
+                let set = read_trimmed(&var.join(setup::SECRETS).join(token_name(&s.id))).is_some();
+                (s.id.clone(), Value::Bool(set))
+            })
+            .collect::<serde_json::Map<_, _>>(),
         "feed_path": feed_path,
         "status": status,
         "version": env!("CARGO_PKG_VERSION"),
@@ -340,53 +460,99 @@ fn state(var: &Path) -> Result<Value, String> {
 fn save(var: &Path, request: &Value) -> Result<Value, String> {
     let settings: Settings = serde_json::from_value(request["settings"].clone())
         .map_err(|e| format!("bad_settings: {e}"))?;
-    // null: keep the stored token, "": remove it, text: replace it.
-    let token = request["token"].as_str().map(str::trim);
-    if let Some(t) = token
-        && t.chars().any(|c| c.is_control() || c.is_whitespace())
+    let sources = requested_sources(&settings);
+    if sources.is_empty() {
+        return Err("no_sources".into());
+    }
+    // Per source: null keeps the stored token, "" removes it, text replaces it.
+    // Without a source list, the old field `token` belongs to the one source.
+    let tokens: Vec<Option<&str>> = (0..sources.len())
+        .map(|i| {
+            if settings.sources.is_empty() {
+                request["token"].as_str()
+            } else {
+                request["settings"]["sources"][i]["token"].as_str()
+            }
+            .map(str::trim)
+        })
+        .collect();
+    if tokens
+        .iter()
+        .flatten()
+        .any(|t| t.chars().any(|c| c.is_control() || c.is_whitespace()))
     {
         return Err("bad_token".into());
     }
     let secrets = var.join(setup::SECRETS);
-    let token_path = secrets.join(TOKEN);
-    let keeps = match token {
-        Some("") => false,
-        Some(_) => true,
-        None => token_path.exists(),
-    };
-    let vars = settings.variables(keeps);
+    let keeps: Vec<bool> = sources
+        .iter()
+        .zip(&tokens)
+        .map(|(source, token)| {
+            source.takes_token()
+                && match token {
+                    Some("") => false,
+                    Some(_) => true,
+                    None => secrets.join(token_name(&source.id)).exists(),
+                }
+        })
+        .collect();
+
+    // Server, feed and cache come from the variables; the sources are built
+    // one by one.
+    let mut first = settings.clone();
+    let lead = &sources[0];
+    first.kind.clone_from(&lead.kind);
+    first.url.clone_from(&lead.url);
+    first.repos.clone_from(&lead.repos);
+    first.owner.clone_from(&lead.owner);
+    first.path.clone_from(&lead.path);
+    first.prereleases = lead.prereleases;
+    first.exclude_versions.clone_from(&lead.exclude_versions);
+    let vars = first.variables(false);
     let lookup = |name: &str| vars.get(name).cloned();
-    // A token being removed must not count as stored while the file is built.
-    let parked = secrets.join(".removed-token");
-    if token == Some("") && token_path.exists() {
-        std::fs::rename(&token_path, &parked).map_err(|e| format!("write: {e}"))?;
+    let prepared = setup::from_env(&lookup, var, false).map_err(|e| format!("invalid: {e}"))?;
+    let mut document: toml::Table =
+        toml::from_str(&prepared.text).map_err(|e| format!("internal: {e}"))?;
+    let mut tables = Vec::new();
+    for (source, keep) in sources.iter().zip(&keeps) {
+        let token = keep.then(|| secrets.join(token_name(&source.id)));
+        let table =
+            setup::source_table(source, token.as_deref()).map_err(|e| format!("invalid: {e}"))?;
+        tables.push(toml::Value::Table(table));
     }
-    let prepared = match setup::from_env(&lookup, var, false) {
-        Ok(prepared) => prepared,
-        Err(e) => {
-            let _ = std::fs::rename(&parked, &token_path);
-            return Err(format!("invalid: {e}"));
-        }
-    };
+    document.insert("source".into(), toml::Value::Array(tables));
+    let body = toml::to_string(&document).map_err(|e| format!("internal: {e}"))?;
+    let config = Config::parse(&body).map_err(|e| format!("invalid: {e}"))?;
     let old_port = Config::load(&var.join("config.toml"))
         .map(|c| c.server.listen.port())
         .ok();
 
-    match token {
-        Some("") => {
-            let _ = std::fs::remove_file(&parked);
+    // Tokens: write the new ones, then remove those no source uses any more.
+    let mut wanted = BTreeSet::new();
+    for ((source, token), keep) in sources.iter().zip(&tokens).zip(&keeps) {
+        let name = token_name(&source.id);
+        if let Some(t) = token.filter(|t| !t.is_empty() && *keep) {
+            write_private(&secrets, &name, t).map_err(|e| format!("write: {e}"))?;
         }
-        Some(t) => write_private(&secrets, TOKEN, t).map_err(|e| format!("write: {e}"))?,
-        None => {}
+        if *keep {
+            wanted.insert(name);
+        }
     }
-    let text = format!(
-        "# Written by the SPK Feed app. Changes apply while it runs.\n{}",
-        prepared.text
-    );
+    if let Ok(entries) = std::fs::read_dir(&secrets) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if (name == TOKEN || name.starts_with(&format!("{TOKEN}-"))) && !wanted.contains(&name)
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let text = format!("# Written by the SPK Feed app. Changes apply while it runs.\n{body}");
     write_private(var, "config.toml", &text).map_err(|e| format!("write: {e}"))?;
     let _ = std::fs::write(var.join(CONFIGURED), b"");
     Ok(json!({
-        "restart_needed": old_port.is_some_and(|p| p != prepared.config.server.listen.port()),
+        "restart_needed": old_port.is_some_and(|p| p != config.server.listen.port()),
+        "sources": sources.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
     }))
 }
 
@@ -456,6 +622,10 @@ struct Repo {
     releases: u64,
     spk: bool,
     latest: Option<String>,
+    /// SPK files only in pre-releases: the source has to take pre-releases.
+    prerelease_only: bool,
+    /// False when its releases were not looked at (limit of the API).
+    checked: bool,
 }
 
 /// Tries the address and token and lists the repositories, marking those
@@ -475,7 +645,19 @@ fn discover(var: &Path, request: &Value) -> Result<Value, String> {
         .to_owned();
     let token = match request["token"].as_str().map(str::trim) {
         Some(t) if !t.is_empty() => Some(t.to_owned()),
-        _ => read_trimmed(&var.join(setup::SECRETS).join(TOKEN)),
+        // The stored token of the source being changed.
+        _ => {
+            let id = request["id"].as_str().unwrap_or("source");
+            let id = if id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                id
+            } else {
+                "source"
+            };
+            read_trimmed(&var.join(setup::SECRETS).join(token_name(id)))
+        }
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -526,6 +708,18 @@ async fn get_json(
             .map(|v| (v, headers))
             .map_err(|_| "not_api".to_owned()),
         401 => Err("token_invalid".into()),
+        403 | 429
+            if headers
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v.as_bytes() == b"0") =>
+        {
+            let reset = headers
+                .get("x-ratelimit-reset")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            Err(format!("rate_limited: {reset}"))
+        }
         403 => {
             let message = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -563,16 +757,22 @@ async fn forgejo_repos(url: &str, token: Option<&str>) -> Result<Value, String> 
                 releases: r["release_counter"].as_u64().unwrap_or(0),
                 spk: false,
                 latest: None,
+                prerelease_only: false,
+                checked: true,
             })
         }));
         if count < 50 {
             break;
         }
     }
-    for repo in repos.iter_mut().filter(|r| r.releases > 0).take(40) {
+    for (n, repo) in repos.iter_mut().filter(|r| r.releases > 0).enumerate() {
+        if n >= 60 {
+            repo.checked = false;
+            continue;
+        }
         if let Ok((value, _)) = get_json(
             &client,
-            &format!("{url}/api/v1/repos/{}/releases?limit=5", repo.name),
+            &format!("{url}/api/v1/repos/{}/releases?limit=10", repo.name),
             auth.clone(),
         )
         .await
@@ -589,60 +789,159 @@ async fn github_repos(api: &str, owner: &str, token: Option<&str>) -> Result<Val
     } else {
         api
     };
+    let (owner, named) = github_owner(owner);
     let client = client()?;
     let auth = token.map(|t| format!("Bearer {t}"));
+    // Most recently pushed first: those are the ones worth checking when the
+    // limit of the API does not allow all of them.
     let list_url = if owner.is_empty() {
         if token.is_none() {
             return Err("owner_needed".into());
         }
-        format!("{api}/user/repos?per_page=100")
+        format!("{api}/user/repos?per_page=100&sort=pushed")
     } else {
-        format!("{api}/users/{owner}/repos?per_page=100")
+        format!("{api}/users/{owner}/repos?per_page=100&sort=pushed")
     };
-    let (value, _) = get_json(&client, &list_url, auth.clone()).await?;
+    let (value, headers) = get_json(&client, &list_url, auth.clone()).await?;
     let mut repos: Vec<Repo> = value
         .as_array()
         .cloned()
         .unwrap_or_default()
         .iter()
+        .filter(|r| !r["archived"].as_bool().unwrap_or(false))
         .filter_map(|r| {
             Some(Repo {
                 name: r["full_name"].as_str()?.to_owned(),
                 releases: 0,
                 spk: false,
                 latest: None,
+                prerelease_only: false,
+                checked: false,
             })
         })
         .collect();
-    for repo in repos.iter_mut().take(40) {
-        if let Ok((value, _)) = get_json(
+    if let Some(named) = named {
+        let full = format!("{owner}/{named}").to_lowercase();
+        if let Some(i) = repos.iter().position(|r| r.name.to_lowercase() == full) {
+            let repo = repos.remove(i);
+            repos.insert(0, repo);
+        } else {
+            // Beyond the first page of the owner, or the token sees it only directly.
+            let (value, _) = get_json(
+                &client,
+                &format!("{api}/repos/{owner}/{named}"),
+                auth.clone(),
+            )
+            .await?;
+            let name = value["full_name"].as_str().ok_or("not_found")?.to_owned();
+            repos.insert(
+                0,
+                Repo {
+                    name,
+                    releases: 0,
+                    spk: false,
+                    latest: None,
+                    prerelease_only: false,
+                    checked: false,
+                },
+            );
+        }
+    }
+    // Without a token GitHub allows 60 requests an hour for the whole home
+    // network. Leave some for the service, which reads the chosen repositories
+    // right after saving, and say so instead of showing repositories as empty.
+    let remaining: usize = headers
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(usize::MAX);
+    let budget = remaining.saturating_sub(GITHUB_RESERVE).min(60);
+    let mut checked = 0;
+    let mut limited = None;
+    for repo in repos.iter_mut().take(budget) {
+        match get_json(
             &client,
-            &format!("{api}/repos/{}/releases?per_page=5", repo.name),
+            &format!("{api}/repos/{}/releases?per_page=10", repo.name),
             auth.clone(),
         )
         .await
         {
-            repo.releases = value.as_array().map_or(0, |a| a.len() as u64);
-            mark_spk(repo, &value, "assets");
+            Ok((value, _)) => {
+                repo.releases = value.as_array().map_or(0, |a| a.len() as u64);
+                mark_spk(repo, &value, "assets");
+                repo.checked = true;
+                checked += 1;
+            }
+            Err(e) if e.starts_with("rate_limited") => {
+                limited = Some(
+                    e.split_once(": ")
+                        .map(|(_, r)| r.to_owned())
+                        .unwrap_or_default(),
+                );
+                break;
+            }
+            Err(_) => {
+                repo.checked = true;
+                checked += 1;
+            }
         }
     }
-    Ok(listing(repos, token.is_some()))
+    if checked < repos.len() && limited.is_none() {
+        limited = headers
+            .get("x-ratelimit-reset")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+            .or(Some(String::new()));
+    }
+    let mut answer = listing(repos, token.is_some());
+    answer["checked"] = json!(checked);
+    if let Some(reset) = limited {
+        answer["rate_limited"] = json!(true);
+        answer["reset"] = json!(reset.parse::<u64>().ok());
+    }
+    Ok(answer)
 }
 
 fn mark_spk(repo: &mut Repo, releases: &Value, assets: &str) {
+    let mut stable = false;
     for release in releases.as_array().into_iter().flatten() {
         let has = release[assets]
             .as_array()
             .into_iter()
             .flatten()
             .any(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".spk")));
-        if has {
+        if has && !release["draft"].as_bool().unwrap_or(false) {
             repo.spk = true;
+            stable |= !release["prerelease"].as_bool().unwrap_or(false);
             if repo.latest.is_none() {
                 repo.latest = release["tag_name"].as_str().map(str::to_owned);
             }
         }
     }
+    repo.prerelease_only = repo.spk && !stable;
+}
+
+/// What a person types as GitHub owner: a name, "owner/repo" or an address
+/// of github.com. Gives the owner and, if named, the repository.
+fn github_owner(input: &str) -> (String, Option<String>) {
+    let mut text = input.trim().trim_end_matches('/');
+    for prefix in ["https://", "http://"] {
+        text = text.strip_prefix(prefix).unwrap_or(text);
+    }
+    for host in ["www.github.com/", "github.com/"] {
+        text = text.strip_prefix(host).unwrap_or(text);
+    }
+    let mut parts = text.split('/').filter(|p| !p.is_empty());
+    let owner = parts
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('@')
+        .to_owned();
+    let repo = parts
+        .next()
+        .map(|r| r.trim_end_matches(".git").to_owned())
+        .filter(|r| !r.is_empty());
+    (owner, repo)
 }
 
 fn listing(mut repos: Vec<Repo>, token: bool) -> Value {
@@ -726,7 +1025,17 @@ mod tests {
         assert_eq!(state["token_set"], true);
         assert_eq!(state["feed_path"], "/private/s3cret-path-long-enough-0123");
         let back: Settings = serde_json::from_value(state["settings"].clone()).unwrap();
-        assert_eq!(back, settings);
+        assert_eq!(back.sources.len(), 1);
+        assert_eq!(back.sources[0].id, "source");
+        assert_eq!(back.sources[0].repos, settings.repos);
+        assert_eq!(
+            Settings {
+                sources: Vec::new(),
+                ..back.clone()
+            },
+            settings
+        );
+        assert_eq!(state["tokens_set"]["source"], true);
         assert!(
             !state.to_string().contains("t0k"),
             "the token never goes back"
@@ -746,6 +1055,150 @@ mod tests {
         assert!(!secrets.join(TOKEN).exists());
         let config = std::fs::read_to_string(var.path().join("config.toml")).unwrap();
         assert!(!config.contains("token_file"), "{config}");
+    }
+
+    #[test]
+    fn several_sources_are_added_changed_and_removed() {
+        let var = tempfile::tempdir().unwrap();
+        let secrets = var.path().join(setup::SECRETS);
+        std::fs::create_dir_all(&secrets).unwrap();
+        let base = json!({"beta": "channel", "max_age": "1h", "port": 8095});
+        let with = |sources: Value| {
+            let mut settings = base.clone();
+            settings["sources"] = sources;
+            json!({"action": "save", "settings": settings})
+        };
+        let saved = handle(
+            var.path(),
+            &with(json!([
+                {"kind": "forgejo-releases", "url": "https://git.example.com", "repos": ["me/one"], "token": "f0rgejo"},
+                {"kind": "github-releases", "repos": ["me/two"], "prereleases": true, "token": "g1thub"},
+                {"kind": "directory", "path": "/srv/spk"},
+            ])),
+        );
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert_eq!(saved["sources"], json!(["source", "source-2", "source-3"]));
+        assert_eq!(
+            std::fs::read_to_string(secrets.join(TOKEN)).unwrap(),
+            "f0rgejo\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(secrets.join(format!("{TOKEN}-source-2"))).unwrap(),
+            "g1thub\n"
+        );
+        let state = handle(var.path(), &json!({"action": "state"}));
+        let back: Settings = serde_json::from_value(state["settings"].clone()).unwrap();
+        assert_eq!(back.sources.len(), 3);
+        assert_eq!(back.sources[1].kind, "github-releases");
+        assert!(back.sources[1].prereleases);
+        assert_eq!(back.sources[2].path, "/srv/spk");
+        assert_eq!(
+            state["tokens_set"],
+            json!({"source": true, "source-2": true, "source-3": false})
+        );
+        assert!(!state.to_string().contains("g1thub"));
+
+        // The first source goes, the GitHub one changes and keeps its token.
+        let saved = handle(
+            var.path(),
+            &with(json!([
+                {"id": "source-2", "kind": "github-releases", "repos": ["me/two", "me/three"]},
+                {"id": "source-3", "kind": "directory", "path": "/srv/spk"},
+            ])),
+        );
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert!(
+            !secrets.join(TOKEN).exists(),
+            "the removed source's token is gone"
+        );
+        assert!(secrets.join(format!("{TOKEN}-source-2")).exists());
+        let config = Config::load(&var.path().join("config.toml")).unwrap();
+        assert_eq!(config.sources.len(), 2);
+        assert_eq!(config.sources[0].id, "source-2");
+        assert!(matches!(&config.sources[0].kind,
+            SourceKind::GithubReleases { repos, token_file: Some(_), .. } if repos.len() == 2));
+
+        // Duplicate or odd ids get free ones; a source without repos is refused.
+        let saved = handle(
+            var.path(),
+            &with(json!([
+                {"id": "x", "kind": "directory", "path": "/a"},
+                {"id": "x", "kind": "directory", "path": "/b"},
+                {"id": "Bad Id", "kind": "directory", "path": "/c"},
+            ])),
+        );
+        assert_eq!(
+            saved["sources"],
+            json!(["x", "source", "source-2"]),
+            "{saved}"
+        );
+        let refused = handle(
+            var.path(),
+            &with(json!([{"kind": "github-releases", "repos": []}])),
+        );
+        assert_eq!(refused["ok"], false);
+        let before = std::fs::read_to_string(var.path().join("config.toml")).unwrap();
+        assert_eq!(
+            handle(var.path(), &with(json!([])))["ok"],
+            false,
+            "no source at all is refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(var.path().join("config.toml")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn github_owner_takes_what_people_type() {
+        for (input, owner, repo) in [
+            ("octocat", "octocat", None),
+            ("@octocat", "octocat", None),
+            ("https://github.com/octocat/", "octocat", None),
+            ("github.com/octocat/hello.git", "octocat", Some("hello")),
+            ("octocat/hello", "octocat", Some("hello")),
+            (
+                "  https://www.github.com/octocat/hello/releases ",
+                "octocat",
+                Some("hello"),
+            ),
+        ] {
+            assert_eq!(
+                github_owner(input),
+                (owner.to_owned(), repo.map(str::to_owned)),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn repos_with_spk_files_only_in_prereleases_are_marked() {
+        let repo = |releases: Value| {
+            let mut r = Repo {
+                name: "o/r".into(),
+                releases: 0,
+                spk: false,
+                latest: None,
+                prerelease_only: false,
+                checked: true,
+            };
+            mark_spk(&mut r, &releases, "assets");
+            r
+        };
+        let spk = json!([{"name": "a.spk"}]);
+        let only_pre = repo(json!([
+            {"tag_name": "v2", "prerelease": true, "assets": spk},
+            {"tag_name": "v1", "prerelease": true, "assets": spk},
+        ]));
+        assert!(only_pre.spk && only_pre.prerelease_only);
+        assert_eq!(only_pre.latest.as_deref(), Some("v2"));
+        let mixed = repo(json!([
+            {"tag_name": "v2", "prerelease": true, "assets": spk},
+            {"tag_name": "v1", "assets": spk},
+        ]));
+        assert!(mixed.spk && !mixed.prerelease_only);
+        let draft = repo(json!([{"tag_name": "v3", "draft": true, "assets": spk}]));
+        assert!(!draft.spk && !draft.prerelease_only);
     }
 
     #[test]

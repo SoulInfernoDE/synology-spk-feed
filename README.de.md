@@ -147,6 +147,16 @@ DSM bei Updates von SPK Feed und von DSM selbst behält; die Feed-Adresse änder
 sich also nie. Nur DSM-Administratoren können die App öffnen und Einstellungen
 ändern.
 
+Quellen: Der Reiter *Quellen* zeigt jede Quelle mit ihren Repositorys; jede lässt
+sich ändern oder entfernen, und weitere lassen sich hinzufügen, zum Beispiel ein
+Forgejo- und ein GitHub-Konto nebeneinander. Jede Quelle behält ihr eigenes Token.
+Lässt eine Quelle Releases nur deshalb aus, weil sie als Vorabversion markiert
+sind, sagen Übersicht und Liste das und bieten an, Vorabversionen zu nutzen; der
+Assistent schaltet sie selbst ein, wenn die gewählten Repositorys nur dort
+SPK-Dateien haben. Ohne Token erlaubt GitHub 60 Anfragen pro Stunde: Der Assistent
+prüft zuerst die zuletzt geänderten Repositorys und sagt, wenn die Grenze erreicht
+ist. Optionen für den ganzen Feed stehen im Reiter *Einstellungen*.
+
 Von außen: *Von außen erreichbar machen* in der Übersicht fragt nach einem Namen
 deiner Domain, legt im Reverse Proxy von DSM eine Regel an (HTTPS auf Port 443 für
 diesen Namen zu SPK Feed), macht `https://name` zur ersten Adresse des Feeds und

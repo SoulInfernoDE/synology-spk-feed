@@ -349,6 +349,7 @@ impl Indexer {
                 serde_json::json!({
                     "id": s.id,
                     "error": lock(&self.errors).get(&s.id),
+                    "prereleases_left_out": s.skipped_prereleases(),
                 })
             })
             .collect();

@@ -139,3 +139,39 @@ async fn release_source_behind_a_private_feed() {
     assert_eq!(download.bytes().await.unwrap().as_ref(), spk());
     assert_eq!(from(link, outside).await.unwrap().status(), 404);
 }
+
+#[tokio::test]
+async fn prereleases_left_out_are_named() {
+    let releases = get(|| async {
+        let asset = |name: &str| json!({"id": 1, "name": name, "size": 10, "uuid": "u"});
+        axum::Json(json!([
+            {"tag_name": "v2-beta", "prerelease": true, "assets": [asset("demo-2.spk")]},
+            {"tag_name": "v1", "assets": [asset("demo-1.spk")]},
+            {"tag_name": "notes", "prerelease": true, "assets": [asset("notes.txt")]},
+        ]))
+    });
+    let forgejo = listen(Router::new().route("/api/v1/repos/o/r/releases", releases)).await;
+    let config = |prereleases: bool| {
+        spkfeed::config::Config::parse(&format!(
+            r#"
+            [[source]]
+            id = "rel"
+            kind = "forgejo-releases"
+            base_url = "http://{forgejo}"
+            repos = ["o/r"]
+            prereleases = {prereleases}
+            [[feed]]
+            id = "f"
+            "#
+        ))
+        .unwrap()
+    };
+    let source = spkfeed::source::Source::new(&config(false).sources[0]).unwrap();
+    let listed = source.list().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(source.skipped_prereleases(), vec!["o/r v2-beta".to_owned()]);
+
+    let source = spkfeed::source::Source::new(&config(true).sources[0]).unwrap();
+    assert_eq!(source.list().await.unwrap().len(), 2);
+    assert!(source.skipped_prereleases().is_empty());
+}

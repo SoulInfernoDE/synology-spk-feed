@@ -170,32 +170,57 @@
     tab: "overview",
     data: null,
     wizard: null,
+    settings: null,
     expose: null
   };
 
   const KINDS = ["forgejo-releases", "github-releases", "forgejo-packages", "directory"];
   const RELEASES = { "forgejo-releases": true, "github-releases": true };
 
-  function freshWizard() {
-    const s = JSON.parse(JSON.stringify(S.data.settings));
-    if (!S.data.configured) {
-      s.kind = "forgejo-releases";
-      s.path = "";
-      s.private = true;
-      s.beta = "channel";
-    }
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
+
+  function blankSource() {
+    return { id: "", kind: "forgejo-releases", url: "", repos: [], owner: "", path: "", prereleases: false, exclude_versions: [] };
+  }
+
+  // mode "first": nothing set up yet; "add": a further source; "edit": source number `index`.
+  function openWizard(mode, index) {
+    const d = S.data;
+    const s = clone(d.settings);
+    if (mode === "first") { s.private = true; s.beta = "channel"; }
     if (!s.beta) s.beta = "channel";
     if (!s.max_age || s.max_age === "off") s.max_age = s.max_age || "1h";
-    return {
-      step: 1,
-      s: s,
-      token: "",
-      repos: null,
-      files: null,
-      busy: false,
-      error: null,
-      newRepo: ""
+    const src = mode === "edit" ? clone(d.settings.sources[index]) : blankSource();
+    src.repos = src.repos || [];
+    src.exclude_versions = src.exclude_versions || [];
+    // The configuration keeps only the repositories; their owner is a good guess.
+    if (src.kind === "github-releases" && !src.owner && src.repos.length) src.owner = src.repos[0].split("/")[0];
+    S.wizard = {
+      mode: mode, index: index, step: mode === "edit" ? 2 : 1, src: src, s: s,
+      token: "", repos: null, files: null, busy: false, error: null, note: null, limited: null, newRepo: ""
     };
+    S.tab = "sources";
+    S.expose = null;
+    render();
+  }
+
+  function hasToken(src) {
+    const d = S.data;
+    if (S.wizard && S.wizard.mode === "first") return !!d.token_set;
+    return !!(src.id && d.tokens_set && d.tokens_set[src.id]);
+  }
+
+  // Saves all settings; `holder.busy` shows progress. Returns whether it worked.
+  async function saveSettings(settings, holder, onError) {
+    holder.busy = true; refresh();
+    const answer = await api("save", { settings: settings });
+    holder.busy = false;
+    if (!answer.ok) { onError(errText(answer)); return false; }
+    toast(answer.restart_needed ? t("toast.saved_restart") : t("toast.saved"));
+    await load();
+    // Give the service a moment to read its sources before showing them.
+    setTimeout(async () => { if (!S.wizard && await load()) refresh(); }, 4000);
+    return true;
   }
 
   async function load() {
@@ -216,7 +241,9 @@
   // ---------------------------------------------------------------------------
 
   function renderTabs() {
-    const tabs = [["overview", t("tab.overview")], ["setup", t("tab.setup")], ["log", t("tab.log")]];
+    const tabs = [["overview", t("tab.overview")], ["sources", t("tab.sources")]];
+    if (S.data && S.data.configured) tabs.push(["settings", t("tab.settings")]);
+    tabs.push(["log", t("tab.log")]);
     fill(document.getElementById("tabs"), tabs.map(([id, label]) => el("button", {
       type: "button", class: "tab", role: "tab", "aria-selected": String(S.tab === id),
       onclick: () => go(id)
@@ -258,15 +285,23 @@
   async function go(tab) {
     S.tab = tab;
     S.expose = null;
-    if (tab === "setup") S.wizard = freshWizard();
+    S.wizard = null;
+    if (tab === "sources" && !S.data.configured) { openWizard("first"); return; }
+    if (tab === "settings") S.settings = { s: clone(S.data.settings), busy: false, error: null };
     render();
   }
 
   function render() {
     renderTabs();
     renderHealth();
+    refresh();
+  }
+
+  // Draws the current view again, keeping what is being edited.
+  function refresh() {
     if (S.tab === "overview") renderOverview();
-    else if (S.tab === "setup") renderWizard();
+    else if (S.tab === "sources") { if (S.wizard) renderWizard(); else renderSources(); }
+    else if (S.tab === "settings") renderSettings();
     else renderLog();
   }
 
@@ -478,7 +513,7 @@
         el("section", { class: "hero" }, svg(WAVES, "waves"),
           el("h1", {}, t("welcome.title")),
           el("p", {}, t("welcome.text")),
-          el("div", { class: "actions" }, button(t("welcome.start"), { kind: "primary", onclick: () => go("setup") }))),
+          el("div", { class: "actions" }, button(t("welcome.start"), { kind: "primary", onclick: () => openWizard("first") }))),
         el("div", { class: "grid-3" },
           [1, 2, 3].map((n) => el("div", { class: "card" },
             el("h2", {}, t("welcome.p" + n + "_title")), el("p", { class: "sub" }, t("welcome.p" + n)))))));
@@ -494,10 +529,14 @@
         addresses().map(addressRow),
         el("div", { class: "actions" }, addBtn,
           S.expose ? null : button(t("btn.expose"), { kind: "ghost", onclick: openExpose }),
-          button(t("btn.settings"), { kind: "ghost", onclick: () => go("setup") }))),
+          button(t("btn.settings"), { kind: "ghost", onclick: () => go("settings") }))),
       S.expose ? exposeCard() : null,
       errors.map((e) => el("div", { class: "notice bad" },
         el("div", {}, el("b", {}, t("notice.source_failed")), e.error))),
+      (status.sources || []).filter((st) => (st.prereleases_left_out || []).length).map((st) => {
+        const i = (d.settings.sources || []).findIndex((src) => src.id === st.id);
+        return i < 0 ? null : preNotice(i, st.prereleases_left_out);
+      }),
       el("div", { class: "grid-3" },
         stat(groups.length, t("stat.packages")),
         stat((status.packages || []).length, t("stat.files")),
@@ -535,31 +574,106 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Assistant
+  // Sources
+  // ---------------------------------------------------------------------------
+
+  function sourceWhere(src) {
+    if (src.kind === "directory") return src.path;
+    if (src.kind === "github-releases") return src.url || "github.com";
+    if (src.kind === "forgejo-packages") return src.url + " · " + src.owner;
+    return src.url;
+  }
+
+  function renderSources() {
+    const d = S.data;
+    const states = new Map(((d.status && d.status.sources) || []).map((st) => [st.id, st]));
+    const list = d.settings.sources || [];
+    fill(view(), el("section", { class: "card" },
+      el("div", { class: "row" }, el("h2", {}, t("sources.title")), el("span", { style: "flex:1" }),
+        button(t("sources.add"), { kind: "primary", extra: "small", onclick: () => openWizard("add") })),
+      el("p", { class: "sub" }, t("sources.sub")),
+      list.length
+        ? el("div", { class: "sources" }, list.map((src, i) => sourceRow(src, i, states.get(src.id))))
+        : el("div", { class: "empty" }, t("sources.empty"))));
+  }
+
+  function sourceRow(src, i, st) {
+    const pre = (st && st.prereleases_left_out) || [];
+    return el("div", { class: "source" },
+      el("div", { class: "source-head" },
+        el("div", { class: "what" },
+          el("div", { class: "name" }, t("kind." + src.kind)),
+          el("div", { class: "meta" }, sourceWhere(src))),
+        el("div", { class: "right" },
+          RELEASES[src.kind] && src.prereleases ? el("span", { class: "tag" }, t("sources.with_pre")) : null,
+          src.kind !== "directory" && S.data.tokens_set && S.data.tokens_set[src.id] ? el("span", { class: "tag" }, t("sources.token")) : null,
+          button(t("btn.edit"), { extra: "small", onclick: () => openWizard("edit", i) }),
+          button(t("btn.remove"), { extra: "small", onclick: () => deleteSource(i) }))),
+      (src.repos || []).length ? el("div", { class: "chips" }, src.repos.map((r) => el("span", { class: "chip plain" }, r))) : null,
+      st && st.error ? el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("notice.source_failed")), st.error)) : null,
+      pre.length ? preNotice(i, pre) : null);
+  }
+
+  // Releases with SPK files that a source leaves out only because they are pre-releases.
+  function preNotice(i, pre) {
+    // "owner/repo tag", newest tags first
+    const tag = (x) => x.slice(x.lastIndexOf(" ") + 1).replace(/^v/i, "");
+    const sorted = pre.slice().sort((a, b) => compareVersions(tag(b), tag(a)));
+    const list = sorted.slice(0, 5).join(", ") + (pre.length > 5 ? " …" : "");
+    return el("div", { class: "notice" },
+      el("div", { style: "flex:1" }, el("b", {}, t("pre.title", { n: pre.length })), t("pre.text", { list: list })),
+      button(t("pre.enable"), { extra: "small", onclick: (e) => enablePrereleases(i, e.currentTarget) }));
+  }
+
+  async function enablePrereleases(i, btn) {
+    btn.disabled = true;
+    const settings = clone(S.data.settings);
+    settings.sources[i].prereleases = true;
+    await saveSettings(settings, { busy: false }, (err) => toast(err, true));
+    render();
+  }
+
+  async function deleteSource(i) {
+    const list = S.data.settings.sources || [];
+    if (list.length <= 1) { toast(t("sources.last"), true); return; }
+    const what = t("kind." + list[i].kind) + " (" + sourceWhere(list[i]) + ")";
+    if (!window.confirm(t("sources.confirm_delete", { what: what }))) return;
+    const settings = clone(S.data.settings);
+    settings.sources.splice(i, 1);
+    await saveSettings(settings, { busy: false }, (err) => toast(err, true));
+    render();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Assistant for one source
   // ---------------------------------------------------------------------------
 
   function renderWizard() {
     const w = S.wizard;
     const steps = [t("step.source"), t("step.connection"), t("step.options")];
     const body = w.step === 1 ? stepSource() : w.step === 2 ? stepConnection() : stepOptions();
+    const title = w.mode === "add" ? t("wizard.add") : w.mode === "edit" ? t("wizard.edit") : null;
     fill(view(), el("section", { class: "card" },
+      title ? el("h2", { class: "wizard-title" }, title) : null,
       el("div", { class: "steps" }, steps.map((label, i) => el("div", {
         class: "step" + (w.step === i + 1 ? " active" : "") + (w.step > i + 1 ? " done" : "")
       }, el("span", { class: "num" }, i + 1), label))),
       body,
       w.error ? el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("err.title")), w.error)) : null,
       el("div", { class: "footer-actions" },
-        w.step > 1 ? button(t("btn.back"), { onclick: () => { w.step--; w.error = null; renderWizard(); } }) : el("span"),
+        el("div", { class: "row" },
+          w.step > 1 ? button(t("btn.back"), { onclick: () => { w.step--; w.error = null; renderWizard(); } }) : null,
+          w.mode !== "first" ? button(t("btn.cancel"), { kind: "ghost", disabled: w.busy, onclick: () => { S.wizard = null; render(); } }) : null),
         w.step < 3
           ? button(t("btn.next"), { kind: "primary", onclick: next })
-          : button(w.busy ? t("btn.saving") : t("btn.save"), { kind: "primary", disabled: w.busy, onclick: save }))));
+          : button(w.busy ? t("btn.saving") : t("btn.save"), { kind: "primary", disabled: w.busy, onclick: saveWizard }))));
   }
 
   function next() {
     const w = S.wizard;
     w.error = null;
     if (w.step === 2) {
-      const s = w.s;
+      const s = w.src;
       if (s.kind !== "directory" && s.kind !== "github-releases" && !/^https?:\/\/[^\s/]+/.test(s.url || "")) {
         w.error = t("err.bad_url");
       } else if (RELEASES[s.kind] && !(s.repos || []).length) {
@@ -581,8 +695,8 @@
       el("h2", {}, t("source.title")),
       el("p", { class: "sub" }, t("source.sub")),
       el("div", { class: "choices" }, KINDS.map((k) => el("button", {
-        type: "button", class: "choice", "aria-pressed": String(w.s.kind === k),
-        onclick: () => { w.s.kind = k; w.repos = null; renderWizard(); }
+        type: "button", class: "choice", "aria-pressed": String(w.src.kind === k),
+        onclick: () => { if (w.src.kind !== k) { w.src.kind = k; w.repos = null; w.limited = null; w.note = null; } renderWizard(); }
       }, el("b", {}, t("kind." + k)), el("span", {}, t("kind." + k + ".hint"))))));
   }
 
@@ -595,7 +709,7 @@
   }
 
   function stepConnection() {
-    const w = S.wizard, s = w.s;
+    const w = S.wizard, s = w.src;
     const parts = [el("h2", {}, t("conn.title")), el("p", { class: "sub" }, t("conn.sub." + s.kind))];
     if (s.kind === "directory") {
       parts.push(field(t("conn.path"), input({ type: "text", placeholder: "/volume1/packages" }, () => s.path, (v) => { s.path = v.trim(); }), t("conn.path_hint")));
@@ -609,7 +723,7 @@
         parts.push(field(t("conn.owner"), input({ type: "text" }, () => s.owner, (v) => { s.owner = v.trim(); }), t("conn.owner_hint")));
       }
       parts.push(field(t("conn.token"),
-        input({ type: "password", autocomplete: "off", placeholder: S.data.token_set ? t("conn.token_kept") : "" }, () => w.token, (v) => { w.token = v; }),
+        input({ type: "password", autocomplete: "off", placeholder: hasToken(s) ? t("conn.token_kept") : "" }, () => w.token, (v) => { w.token = v; }),
         t("conn.token_hint." + (s.kind === "github-releases" ? "github" : "forgejo"))));
     }
     parts.push(el("div", { class: "row check" },
@@ -618,33 +732,60 @@
     if (s.kind === "directory" && w.files !== null) {
       parts.push(el("div", { class: "notice good" }, el("div", {}, t("conn.files", { n: w.files }))));
     }
+    if (w.limited) {
+      parts.push(el("div", { class: "notice" }, el("div", {}, el("b", {}, t("conn.rate_limited_title")),
+        t("conn.rate_limited") + (w.limited.reset ? " " + t("conn.rate_again", { time: fmtTime(w.limited.reset) }) : ""))));
+    }
+    if (w.note) parts.push(el("div", { class: "notice good" }, el("div", {}, w.note)));
     if (RELEASES[s.kind]) parts.push(repoPicker());
     return el("div", {}, parts);
   }
 
+  function fmtTime(epoch) {
+    try { return new Date(epoch * 1000).toLocaleTimeString(I18N.lang, { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; }
+  }
+
+  // Repositories with SPK files only in pre-releases need pre-releases switched on.
+  function checkPrereleases() {
+    const w = S.wizard, s = w.src;
+    if (!w.repos || s.prereleases) return;
+    const chosen = new Set(s.repos || []);
+    const pre = w.repos.filter((r) => r.prerelease_only && chosen.has(r.name)).map((r) => r.name);
+    if (pre.length) {
+      s.prereleases = true;
+      w.note = t("repos.prerelease_on", { repos: pre.join(", ") });
+    }
+  }
+
   async function discover() {
-    const w = S.wizard, s = w.s;
-    w.busy = true; w.error = null; renderWizard();
-    const answer = await api("discover", { kind: s.kind, url: s.url, owner: s.owner, path: s.path, token: w.token || null });
+    const w = S.wizard, s = w.src;
+    w.busy = true; w.error = null; w.note = null; w.limited = null; renderWizard();
+    const answer = await api("discover", { kind: s.kind, url: s.url, owner: s.owner, path: s.path, token: w.token || null, id: s.id || null });
     w.busy = false;
-    if (!answer.ok) {
+    if (!answer.ok && answer.error === "rate_limited") {
+      const reset = Number(answer.detail);
+      w.error = t("err.rate_limited") + (reset ? " " + t("conn.rate_again", { time: fmtTime(reset) }) : "");
+    } else if (!answer.ok) {
       w.error = errText(answer);
     } else if (s.kind === "directory") {
       w.files = answer.files;
     } else {
       w.repos = answer.repos || [];
+      if (answer.rate_limited) w.limited = { reset: answer.reset };
       if (!(s.repos || []).length) s.repos = w.repos.filter((r) => r.spk).map((r) => r.name);
       if (!w.repos.length) w.error = t("conn.no_repos");
+      checkPrereleases();
     }
     renderWizard();
   }
 
   function repoPicker() {
-    const w = S.wizard, s = w.s;
+    const w = S.wizard, s = w.src;
     const chosen = new Set(s.repos || []);
     const toggle = (name, on) => {
       if (on) chosen.add(name); else chosen.delete(name);
       s.repos = [...chosen];
+      if (on) checkPrereleases();
     };
     const rows = [];
     if (w.repos) {
@@ -656,10 +797,12 @@
           }))));
       }
       rows.push(el("div", { class: "repos" }, w.repos.map((r) => el("label", { class: "repo" + (r.spk ? " spk" : "") },
-        el("input", { type: "checkbox", checked: chosen.has(r.name), onchange: (e) => toggle(r.name, e.target.checked) }),
+        el("input", { type: "checkbox", checked: chosen.has(r.name), onchange: (e) => { toggle(r.name, e.target.checked); renderWizard(); } }),
         el("span", {}, r.name),
         el("span", { class: "right" },
-          r.spk ? el("span", { class: "tag beta" }, "SPK") : el("span", { class: "muted small" }, t("repos.no_spk")),
+          r.spk ? el("span", { class: "tag beta" }, "SPK")
+            : el("span", { class: "muted small" }, r.checked === false ? t("repos.not_checked") : t("repos.no_spk")),
+          r.prerelease_only ? el("span", { class: "tag" }, t("repos.prerelease_only")) : null,
           r.latest ? el("span", { class: "tag" }, r.latest) : null)))));
     }
     const extra = el("div", { class: "row" },
@@ -684,14 +827,14 @@
     return el("div", { class: "field" },
       el("label", {}, label),
       el("div", { class: "chips" }, list.map((v, i) => el("span", { class: "chip" }, v,
-        el("button", { type: "button", "aria-label": t("btn.remove"), onclick: () => { list.splice(i, 1); renderWizard(); } }, "×")))),
+        el("button", { type: "button", "aria-label": t("btn.remove"), onclick: () => { list.splice(i, 1); refresh(); } }, "×")))),
       el("div", { class: "row" },
         input({ type: "text", placeholder: placeholder }, () => box.value, (v) => { box.value = v.trim(); }),
         button(t("btn.add"), {
           extra: "small", onclick: () => {
             if (!box.value) return;
             if (check && !check(box.value)) { toast(t("err.bad_entry"), true); return; }
-            list.push(box.value); renderWizard();
+            list.push(box.value); refresh();
           }
         })),
       hint ? el("span", { class: "hint" }, hint) : null);
@@ -704,44 +847,68 @@
   }
 
   function stepOptions() {
-    const s = S.wizard.s;
-    s.public_urls = s.public_urls || [];
-    s.exclude_versions = s.exclude_versions || [];
-    s.trusted_proxies = s.trusted_proxies || [];
-    const parts = [el("h2", {}, t("opt.title")), el("p", { class: "sub" }, t("opt.sub"))];
-    if (RELEASES[s.kind]) {
-      parts.push(switchRow(t("opt.prereleases"), t("opt.prereleases_hint"), () => s.prereleases, (v) => { s.prereleases = v; }));
+    const w = S.wizard, src = w.src;
+    const parts = [el("h2", {}, t("opt.title")), el("p", { class: "sub" }, w.mode === "first" ? t("opt.sub") : t("opt.source_sub"))];
+    if (RELEASES[src.kind]) {
+      parts.push(switchRow(t("opt.prereleases"), t("opt.prereleases_hint"), () => src.prereleases, (v) => { src.prereleases = v; }));
     }
-    parts.push(field(t("opt.beta"), el("div", { class: "segmented", role: "group" }, ["channel", "always", "never"].map((b) =>
-      el("button", { type: "button", "aria-pressed": String(s.beta === b), onclick: () => { s.beta = b; renderWizard(); } }, t("beta." + b)))),
-    t("beta." + s.beta + ".hint")));
-    parts.push(switchRow(t("opt.private"), t("opt.private_hint"), () => s.private, (v) => { s.private = v; }));
-    parts.push(chipEditor(t("opt.exclude"), s.exclude_versions, "AdvancedACME=0.1.9*", t("opt.exclude_hint"),
+    parts.push(chipEditor(t("opt.exclude"), src.exclude_versions, "AdvancedACME=0.1.9*", t("opt.exclude_hint"),
       (v) => /^[A-Za-z0-9._-]+=[A-Za-z0-9._+~-]+\*?$/.test(v)));
-    parts.push(chipEditor(t("opt.public"), s.public_urls, "https://packages.example.com", t("opt.public_hint"),
-      (v) => /^https?:\/\/[^\s]+$/.test(v)));
-    parts.push(el("details", { class: "more" }, el("summary", {}, t("opt.more")),
-      field(t("opt.port"), input({ type: "number", min: "1024", max: "65535" }, () => String(s.port || 8095), (v) => { s.port = Number(v) || 8095; }), t("opt.port_hint")),
-      chipEditor(t("opt.proxies"), s.trusted_proxies, "127.0.0.1/32", t("opt.proxies_hint"), (v) => /^[0-9a-fA-F.:]+\/\d{1,3}$/.test(v)),
-      field(t("opt.max_age"), input({ type: "text" }, () => s.max_age, (v) => { s.max_age = v.trim(); }), t("opt.max_age_hint"))));
+    if (w.mode === "first") parts.push(generalOptions(w.s));
     return el("div", {}, parts);
   }
 
-  async function save() {
-    const w = S.wizard;
-    w.busy = true; w.error = null; renderWizard();
-    const answer = await api("save", { settings: w.s, token: w.token ? w.token : null });
-    w.busy = false;
-    if (!answer.ok) {
-      w.error = errText(answer);
-      renderWizard();
-      return;
-    }
-    toast(answer.restart_needed ? t("toast.saved_restart") : t("toast.saved"));
-    await load();
-    // Give the service a moment to read its sources before showing them.
-    setTimeout(async () => { if (S.tab === "overview" && await load()) render(); }, 4000);
-    go("overview");
+  // Options of the whole feed, the same for all sources.
+  function generalOptions(s) {
+    s.public_urls = s.public_urls || [];
+    s.trusted_proxies = s.trusted_proxies || [];
+    return el("div", {},
+      field(t("opt.beta"), el("div", { class: "segmented", role: "group" }, ["channel", "always", "never"].map((b) =>
+        el("button", { type: "button", "aria-pressed": String(s.beta === b), onclick: () => { s.beta = b; refresh(); } }, t("beta." + b)))),
+      t("beta." + s.beta + ".hint")),
+      switchRow(t("opt.private"), t("opt.private_hint"), () => s.private, (v) => { s.private = v; }),
+      chipEditor(t("opt.public"), s.public_urls, "https://packages.example.com", t("opt.public_hint"),
+        (v) => /^https?:\/\/[^\s]+$/.test(v)),
+      el("details", { class: "more" }, el("summary", {}, t("opt.more")),
+        field(t("opt.port"), input({ type: "number", min: "1024", max: "65535" }, () => String(s.port || 8095), (v) => { s.port = Number(v) || 8095; }), t("opt.port_hint")),
+        chipEditor(t("opt.proxies"), s.trusted_proxies, "127.0.0.1/32", t("opt.proxies_hint"), (v) => /^[0-9a-fA-F.:]+\/\d{1,3}$/.test(v)),
+        field(t("opt.max_age"), input({ type: "text" }, () => s.max_age, (v) => { s.max_age = v.trim(); }), t("opt.max_age_hint"))));
+  }
+
+  async function saveWizard() {
+    const w = S.wizard, d = S.data;
+    const settings = w.mode === "first" ? clone(w.s) : clone(d.settings);
+    const sources = w.mode === "first" ? [] : clone(d.settings.sources || []);
+    const src = clone(w.src);
+    src.token = w.token ? w.token : null;
+    if (w.mode === "edit") sources[w.index] = src; else sources.push(src);
+    settings.sources = sources;
+    const ok = await saveSettings(settings, w, (err) => { w.error = err; renderWizard(); });
+    if (!ok) return;
+    const first = w.mode === "first";
+    S.wizard = null;
+    go(first ? "overview" : "sources");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings of the whole feed
+  // ---------------------------------------------------------------------------
+
+  function renderSettings() {
+    const x = S.settings;
+    fill(view(), el("section", { class: "card" },
+      el("h2", {}, t("opt.title")),
+      el("p", { class: "sub" }, t("opt.general_sub")),
+      generalOptions(x.s),
+      x.error ? el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("err.title")), x.error)) : null,
+      el("div", { class: "footer-actions" }, el("span"),
+        button(x.busy ? t("btn.saving") : t("btn.save"), {
+          kind: "primary", disabled: x.busy, onclick: async () => {
+            x.error = null;
+            const ok = await saveSettings(clone(x.s), x, (err) => { x.error = err; renderSettings(); });
+            if (ok) go("overview");
+          }
+        }))));
   }
 
   // ---------------------------------------------------------------------------

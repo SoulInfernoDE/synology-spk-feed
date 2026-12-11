@@ -140,6 +140,102 @@ fn list(text: &str) -> Vec<toml::Value> {
         .collect()
 }
 
+/// One source as the package's web interface and the variables describe it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SourceFields {
+    pub id: String,
+    pub kind: String,
+    pub url: String,
+    pub repos: Vec<String>,
+    pub owner: String,
+    pub path: String,
+    pub prereleases: bool,
+    pub exclude_versions: Vec<String>,
+}
+
+impl SourceFields {
+    /// Whether this kind of source can use a token.
+    pub fn takes_token(&self) -> bool {
+        self.kind != "directory"
+    }
+}
+
+/// The `[[source]]` table for one source. Missing required fields are errors.
+pub fn source_table(
+    fields: &SourceFields,
+    token_file: Option<&Path>,
+) -> Result<toml::Table, String> {
+    let need = |name: &'static str, value: &str| {
+        if value.trim().is_empty() {
+            Err(t!("setup-missing", name = name))
+        } else {
+            Ok(value.trim().to_owned())
+        }
+    };
+    let repos = || -> Result<toml::Value, String> {
+        let list: Vec<toml::Value> = fields
+            .repos
+            .iter()
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+            .map(|r| toml::Value::String(r.to_owned()))
+            .collect();
+        if list.is_empty() {
+            return Err(t!("setup-missing", name = "SPKFEED_REPOS"));
+        }
+        Ok(toml::Value::Array(list))
+    };
+    let mut source = toml::Table::new();
+    source.insert("id".into(), fields.id.clone().into());
+    source.insert("kind".into(), fields.kind.clone().into());
+    match fields.kind.as_str() {
+        "forgejo-releases" | "gitea-releases" => {
+            source.insert(
+                "base_url".into(),
+                need("SPKFEED_SOURCE_URL", &fields.url)?.into(),
+            );
+            source.insert("repos".into(), repos()?);
+            source.insert("prereleases".into(), fields.prereleases.into());
+        }
+        "forgejo-packages" | "gitea-packages" => {
+            source.insert(
+                "base_url".into(),
+                need("SPKFEED_SOURCE_URL", &fields.url)?.into(),
+            );
+            source.insert("owner".into(), need("SPKFEED_OWNER", &fields.owner)?.into());
+        }
+        "github-releases" => {
+            if !fields.url.trim().is_empty() {
+                source.insert("api_url".into(), fields.url.trim().to_owned().into());
+            }
+            source.insert("repos".into(), repos()?);
+            source.insert("prereleases".into(), fields.prereleases.into());
+        }
+        "directory" => {
+            source.insert(
+                "path".into(),
+                need("SPKFEED_SOURCE_PATH", &fields.path)?.into(),
+            );
+        }
+        _ => return Err(t!("setup-bad-kind", value = fields.kind)),
+    }
+    if let Some(file) = token_file.filter(|_| fields.takes_token()) {
+        source.insert("token_file".into(), file.display().to_string().into());
+    }
+    let excluded: Vec<toml::Value> = fields
+        .exclude_versions
+        .iter()
+        .map(|e| e.trim())
+        .filter(|e| !e.is_empty())
+        .map(|e| toml::Value::String(e.to_owned()))
+        .collect();
+    if !excluded.is_empty() {
+        source.insert("exclude_versions".into(), toml::Value::Array(excluded));
+    }
+    Ok(source)
+}
+
 /// Builds the configuration. With `write`, a token given as a variable is kept
 /// in the data folder and a missing feed secret is created there.
 pub fn from_env(
@@ -148,7 +244,6 @@ pub fn from_env(
     write: bool,
 ) -> Result<Prepared, String> {
     let get = |name: &str| given(lookup, name);
-    let need = |name: &'static str| get(name).ok_or_else(|| t!("setup-missing", name = name));
     let secrets = data_dir.join(SECRETS);
     let mut notes = Vec::new();
     let mut warnings = Vec::new();
@@ -156,50 +251,32 @@ pub fn from_env(
     let kind = get("SPKFEED_SOURCE_KIND")
         .or_else(|| setting("SPKFEED_SOURCE_KIND").default.map(str::to_owned))
         .unwrap_or_default();
-    let mut source = toml::Table::new();
-    source.insert("id".into(), "source".into());
-    source.insert("kind".into(), kind.clone().into());
-    let takes_token = match kind.as_str() {
-        "forgejo-releases" | "gitea-releases" => {
-            source.insert("base_url".into(), need("SPKFEED_SOURCE_URL")?.into());
-            source.insert(
-                "repos".into(),
-                toml::Value::Array(list(&need("SPKFEED_REPOS")?)),
-            );
-            source.insert(
-                "prereleases".into(),
-                flag(lookup, setting("SPKFEED_PRERELEASES"))?.into(),
-            );
-            true
-        }
-        "forgejo-packages" | "gitea-packages" => {
-            source.insert("base_url".into(), need("SPKFEED_SOURCE_URL")?.into());
-            source.insert("owner".into(), need("SPKFEED_OWNER")?.into());
-            true
-        }
-        "github-releases" => {
-            if let Some(url) = get("SPKFEED_SOURCE_URL") {
-                source.insert("api_url".into(), url.into());
-            }
-            source.insert(
-                "repos".into(),
-                toml::Value::Array(list(&need("SPKFEED_REPOS")?)),
-            );
-            source.insert(
-                "prereleases".into(),
-                flag(lookup, setting("SPKFEED_PRERELEASES"))?.into(),
-            );
-            true
-        }
-        "directory" => {
-            source.insert("path".into(), need("SPKFEED_SOURCE_PATH")?.into());
-            false
-        }
-        _ => return Err(t!("setup-bad-kind", value = kind)),
+    let fields = SourceFields {
+        id: "source".to_owned(),
+        kind: kind.clone(),
+        url: get("SPKFEED_SOURCE_URL").unwrap_or_default(),
+        repos: get("SPKFEED_REPOS")
+            .map(|v| {
+                list(&v)
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        owner: get("SPKFEED_OWNER").unwrap_or_default(),
+        path: get("SPKFEED_SOURCE_PATH").unwrap_or_default(),
+        prereleases: flag(lookup, setting("SPKFEED_PRERELEASES"))?,
+        exclude_versions: get("SPKFEED_EXCLUDE_VERSIONS")
+            .map(|v| {
+                list(&v)
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
-
-    if takes_token {
-        let path = secrets.join(TOKEN_FILE);
+    let path = secrets.join(TOKEN_FILE);
+    let token_file = if fields.takes_token() {
         match get("SPKFEED_TOKEN") {
             Some(token) => {
                 if write {
@@ -212,21 +289,15 @@ pub fn from_env(
                     }
                     warnings.push(t!("setup-token-variable"));
                 }
-                source.insert("token_file".into(), path.display().to_string().into());
+                Some(path)
             }
-            None if path.exists() => {
-                source.insert("token_file".into(), path.display().to_string().into());
-            }
-            None => {}
+            None if path.exists() => Some(path),
+            None => None,
         }
-    }
-
-    if let Some(entries) = get("SPKFEED_EXCLUDE_VERSIONS") {
-        source.insert(
-            "exclude_versions".into(),
-            toml::Value::Array(list(&entries)),
-        );
-    }
+    } else {
+        None
+    };
+    let source = source_table(&fields, token_file.as_deref())?;
 
     let private = flag(lookup, setting("SPKFEED_PRIVATE"))?;
     let mut feed = toml::Table::new();

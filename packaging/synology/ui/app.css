@@ -387,3 +387,20 @@ details.more summary { cursor: pointer; color: var(--muted); font-weight: 600; m
 ol.plan { margin: 4px 0 14px; padding-left: 22px; display: grid; gap: 8px; }
 ol.plan li { line-height: 1.45; }
 ol.plan li::marker { color: var(--accent); font-weight: 700; }
+
+/* --- Sources ----------------------------------------------------------------------- */
+.sources { display: grid; gap: 10px; }
+.source {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card-2);
+}
+.source-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.source .name { font-weight: 650; }
+.source .meta { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.source .right { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.chip.plain { padding: 3px 10px; }
+.wizard-title { margin-bottom: 12px; }

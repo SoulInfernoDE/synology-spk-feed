@@ -77,6 +77,15 @@ tests = []
 en = ["Setting up access from outside breaks another site", "A reverse proxy rule of another app now leads to SPK Feed", "The app adds a rule to the DSM reverse proxy", "A rule for the same name that leads elsewhere stops the setup with a message; rules are only added, never changed or removed. Checked in Virtual DSM"]
 de = ["Das Einrichten des Zugangs von außen legt eine andere Seite lahm", "Eine Reverse-Proxy-Regel einer anderen App führt jetzt zu SPK Feed", "Die App legt im Reverse Proxy von DSM eine Regel an", "Eine Regel für denselben Namen, die woanders hinführt, beendet das Einrichten mit einer Meldung; Regeln werden nur angelegt, nie geändert oder entfernt. In Virtual DSM geprüft"]
 
+[[area.row]]
+id = "A9"
+severity = 5
+before = [3, 4] # occurrence, detection
+after = [1, 2]
+tests = ["ui_api::several_sources_are_added_changed_and_removed"]
+en = ["A token stays behind or goes to the wrong source", "A removed source can still be read with its token, or a source uses another one's rights", "The app keeps several sources, each with its own token", "Every source keeps a fixed id and its own token file; saving removes the token files no source uses any more; ids that clash get free ones"]
+de = ["Ein Token bleibt liegen oder landet bei der falschen Quelle", "Eine entfernte Quelle bleibt mit ihrem Token lesbar, oder eine Quelle nutzt die Rechte einer anderen", "Die App verwaltet mehrere Quellen, jede mit eigenem Token", "Jede Quelle behält eine feste Kennung und eine eigene Token-Datei; beim Speichern werden Token-Dateien entfernt, die keine Quelle mehr nutzt; doppelte Kennungen bekommen freie"]
+
 [[area]]
 en = "Packages"
 de = "Pakete"
@@ -170,6 +179,24 @@ after = [1, 2]
 tests = ["server::links_follow_the_way_the_request_came"]
 en = ["Download links point to an address the device cannot reach", "Package Center lists the package, but the installation fails", "The first public URL is a name on the internet, the device asks in the home network or on the NAS itself", "A device that asks spkfeed directly gets links to the host it asked; only requests through a proxy fall back to the first public URL. Found in Virtual DSM"]
 de = ["Download-Links zeigen auf eine Adresse, die das Gerät nicht erreicht", "Das Paket-Zentrum zeigt das Paket, aber die Installation scheitert", "Die erste öffentliche Adresse ist ein Name im Internet, das Gerät fragt im Heimnetz oder auf der NAS selbst", "Ein Gerät, das spkfeed direkt fragt, bekommt Links auf den Host, den es gefragt hat; nur Anfragen über einen Proxy fallen auf die erste öffentliche Adresse zurück. In Virtual DSM gefunden"]
+
+[[area.row]]
+id = "P11"
+severity = 6
+before = [5, 6] # occurrence, detection
+after = [1, 2]
+tests = ["sources_and_access::prereleases_left_out_are_named", "ui_api::repos_with_spk_files_only_in_prereleases_are_marked"]
+en = ["Packages of a source are missing without a word", "Devices never see the packages, the app shows nothing wrong", "All releases with SPK files are marked as pre-releases, the source takes no pre-releases", "The service names such releases in its status, the app shows them with a button to use pre-releases, and its assistant switches pre-releases on when the chosen repositories have SPK files only there. Found on a real NAS"]
+de = ["Pakete einer Quelle fehlen kommentarlos", "Geräte sehen die Pakete nie, die App zeigt keinen Fehler", "Alle Releases mit SPK-Dateien sind als Vorabversion markiert, die Quelle nimmt keine Vorabversionen", "Der Dienst nennt solche Releases in seinem Status, die App zeigt sie mit einem Knopf für Vorabversionen, und ihr Assistent schaltet Vorabversionen ein, wenn die gewählten Repositorys nur dort SPK-Dateien haben. Auf einer echten NAS gefunden"]
+
+[[area.row]]
+id = "P12"
+severity = 4
+before = [6, 6] # occurrence, detection
+after = [3, 2]
+tests = ["ui_api::github_owner_takes_what_people_type"]
+en = ["The app shows GitHub repositories as empty", "SPK files are not found, the source is set up wrong", "Without a token GitHub allows 60 requests an hour; one search used one per repository", "Recently pushed repositories first, the limit is read before, 15 requests are left for the service, and it stops the search with a message and the time it ends, unchecked repositories are marked; addresses such as https://github.com/name are taken. Checked in Virtual DSM"]
+de = ["Die App zeigt GitHub-Repositorys als leer", "SPK-Dateien werden nicht gefunden, die Quelle wird falsch eingerichtet", "Ohne Token erlaubt GitHub 60 Anfragen pro Stunde; eine Suche brauchte eine pro Repository", "Zuletzt geänderte Repositorys zuerst, die Grenze wird vorher gelesen, 15 Anfragen bleiben für den Dienst, und sie beendet die Suche mit einer Meldung und der Uhrzeit, ab der es weitergeht, ungeprüfte Repositorys sind markiert; Adressen wie https://github.com/name werden angenommen. In Virtual DSM geprüft"]
 
 [[area]]
 en = "Secrets"

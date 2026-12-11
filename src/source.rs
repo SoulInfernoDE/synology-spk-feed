@@ -108,6 +108,9 @@ pub struct Source {
     api: reqwest::Client,
     files: reqwest::Client,
     routes: Mutex<HashMap<String, Route>>,
+    /// Releases with SPK files left out only because they are pre-releases,
+    /// as "owner/repo tag", from the last listing.
+    skipped_prereleases: Mutex<BTreeSet<String>>,
 }
 
 pub fn user_agent() -> String {
@@ -257,7 +260,23 @@ impl Source {
             api,
             files,
             routes: Mutex::default(),
+            skipped_prereleases: Mutex::default(),
         })
+    }
+
+    /// Releases with SPK files that the last listing left out because they
+    /// are pre-releases and the source does not take them.
+    pub fn skipped_prereleases(&self) -> Vec<String> {
+        self.skipped_prereleases
+            .lock()
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn note_skipped(&self, found: BTreeSet<String>) {
+        if let Ok(mut set) = self.skipped_prereleases.lock() {
+            *set = found;
+        }
     }
 
     /// The folder of a directory source.
@@ -600,13 +619,20 @@ impl Source {
         }
         let repos = self.expand_repos(base, repos, false).await?;
         let mut artifacts = Vec::new();
+        let mut skipped = BTreeSet::new();
         for full in repos {
             let path = full.split('/').map(encode).collect::<Vec<_>>().join("/");
             let releases: Vec<Release> = self
                 .get_pages(&format!("{base}/api/v1/repos/{path}/releases"), false)
                 .await?;
             for release in releases {
-                if release.draft || (release.prerelease && !prereleases) {
+                if release.draft {
+                    continue;
+                }
+                if release.prerelease && !prereleases {
+                    if release.assets.iter().any(|a| is_spk(&a.name)) {
+                        skipped.insert(format!("{full} {}", release.tag_name));
+                    }
                     continue;
                 }
                 for asset in release.assets.into_iter().filter(|a| is_spk(&a.name)) {
@@ -633,6 +659,7 @@ impl Source {
                 }
             }
         }
+        self.note_skipped(skipped);
         Ok(artifacts)
     }
 
@@ -663,13 +690,20 @@ impl Source {
         }
         let repos = self.expand_repos(api, repos, true).await?;
         let mut artifacts = Vec::new();
+        let mut skipped = BTreeSet::new();
         for full in repos {
             let path = full.split('/').map(encode).collect::<Vec<_>>().join("/");
             let releases: Vec<Release> = self
                 .get_pages(&format!("{api}/repos/{path}/releases"), true)
                 .await?;
             for release in releases {
-                if release.draft || (release.prerelease && !prereleases) {
+                if release.draft {
+                    continue;
+                }
+                if release.prerelease && !prereleases {
+                    if release.assets.iter().any(|a| is_spk(&a.name)) {
+                        skipped.insert(format!("{full} {}", release.tag_name));
+                    }
                     continue;
                 }
                 for asset in release.assets.into_iter().filter(|a| is_spk(&a.name)) {
@@ -690,6 +724,7 @@ impl Source {
                 }
             }
         }
+        self.note_skipped(skipped);
         Ok(artifacts)
     }
 
