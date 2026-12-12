@@ -1,6 +1,6 @@
 [package]
 name = "spkfeed"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Self-hosted package source for Synology Package Center, backed by Forgejo, Gitea, GitHub or a directory"
@@ -29,6 +29,9 @@ md-5 = "0.11.0"
 notify = "9.0.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json", "http2"] }
 rustix = { version = "1.1.6", features = ["fs", "process", "thread"] }
+# Not used directly: switches on the post-quantum key exchange for reqwest and
+# axum-server, which leave out the default features of rustls.
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_urlencoded = "0.7.1"

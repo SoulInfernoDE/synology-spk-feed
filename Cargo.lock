@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "spkfeed"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "axum",
  "axum-server",
@@ -2019,6 +2019,7 @@ dependencies = [
  "notify",
  "reqwest",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "serde_urlencoded",
