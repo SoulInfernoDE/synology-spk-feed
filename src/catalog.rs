@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,6 +24,8 @@ use crate::watch::Watch;
 /// rarely, so a broken package does not keep the server behind it busy.
 const RETRY_FIRST: Duration = Duration::from_secs(60);
 const RETRY_LAST: Duration = Duration::from_secs(24 * 3600);
+/// Longest pause before a source that could not be read is tried again.
+const SOURCE_RETRY_LAST: Duration = Duration::from_secs(3600);
 
 #[derive(Debug)]
 pub struct Entry {
@@ -221,6 +223,9 @@ pub struct Schedule {
     pub recheck: Vec<Duration>,
     /// A request that finds an older index has it refreshed first.
     pub max_age: Option<Duration>,
+    /// First pause before a source that could not be read is tried again.
+    /// It doubles with every failure, up to `SOURCE_RETRY_LAST`.
+    pub retry: Option<Duration>,
 }
 
 struct Progress {
@@ -236,6 +241,11 @@ pub struct Indexer {
     max_spk_bytes: u64,
     catalog: RwLock<Arc<Catalog>>,
     wake: Notify,
+    /// Wakes the refresh loop after a source could not be read.
+    failed: Notify,
+    /// Number of reads that are running, and whether all sources were read once.
+    reading: AtomicUsize,
+    read_once: AtomicBool,
     progress: tokio::sync::Mutex<Progress>,
     last_attempt: Mutex<Option<Instant>>,
     downloads: Semaphore,
@@ -294,6 +304,9 @@ impl Indexer {
                 max_spk_bytes,
                 catalog: RwLock::new(Arc::new(Catalog::default())),
                 wake: Notify::new(),
+                failed: Notify::new(),
+                reading: AtomicUsize::new(0),
+                read_once: AtomicBool::new(false),
                 progress: tokio::sync::Mutex::new(Progress {
                     last_attempt: None,
                     failing: BTreeSet::new(),
@@ -387,8 +400,9 @@ impl Indexer {
     }
 
     /// Takes over what the indexer before a reload offered, so that nothing
-    /// disappears while a source is unreachable.
-    pub async fn inherit(&self, old: &Indexer) {
+    /// disappears while a source is unreachable. With `same_sources`, what is
+    /// known about them stays as well, because nothing reads them again now.
+    pub async fn inherit(&self, old: &Indexer, same_sources: bool) {
         let before = old.catalog().await;
         let entries = before
             .entries
@@ -416,6 +430,31 @@ impl Indexer {
         catalog.refreshed = before.refreshed;
         *self.catalog.write().await = Arc::new(catalog);
         *lock(&self.last_attempt) = *lock(&old.last_attempt);
+        if same_sources {
+            lock(&self.errors).clone_from(&lock(&old.errors));
+            lock(&self.left_out).clone_from(&lock(&old.left_out));
+            for (source, from) in self.sources.iter().zip(&old.sources) {
+                source.inherit(from);
+            }
+            let (failing, seen) = {
+                let progress = old.progress.lock().await;
+                (progress.failing.clone(), progress.seen.clone())
+            };
+            let mut progress = self.progress.lock().await;
+            progress.failing = failing;
+            progress.seen = seen;
+            self.read_once.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether all sources were read and no read is running, which would be
+    /// lost if another indexer took over now.
+    pub fn settled(&self) -> bool {
+        self.read_once.load(Ordering::SeqCst) && self.reading.load(Ordering::SeqCst) == 0
+    }
+
+    fn failing(&self) -> bool {
+        !lock(&self.errors).is_empty()
     }
 
     /// Asks the refresh loop to run now (used by webhooks).
@@ -424,14 +463,26 @@ impl Indexer {
     }
 
     /// Waits for reasons to read the sources and does so. Sleeps otherwise.
+    /// Sources that could not be read are tried again on their own, ever more
+    /// rarely, for example when the NAS starts before its network is up.
     pub async fn run(self: Arc<Self>, now: bool) {
         if now {
             self.refresh().await;
         }
+        let next_full = || self.schedule.interval.map(|i| Instant::now() + i);
+        let first_retry = || {
+            let pause = self.schedule.retry.filter(|_| self.failing())?;
+            Some((Instant::now() + pause, pause))
+        };
+        let mut full = next_full();
+        let mut retry = first_retry();
         let mut rechecks: VecDeque<Instant> = VecDeque::new();
         loop {
-            let interval = self.schedule.interval.map(|i| Instant::now() + i);
-            let next = interval.into_iter().chain(rechecks.front().copied()).min();
+            let next = full
+                .into_iter()
+                .chain(rechecks.front().copied())
+                .chain(retry.map(|(at, _)| at))
+                .min();
             let timer = async {
                 match next {
                     Some(at) => tokio::time::sleep_until(at.into()).await,
@@ -440,9 +491,24 @@ impl Indexer {
             };
             tokio::select! {
                 () = timer => {
-                    while rechecks.front().is_some_and(|at| *at <= Instant::now()) {
+                    let now = Instant::now();
+                    let mut due = full.is_some_and(|at| at <= now);
+                    while rechecks.front().is_some_and(|at| *at <= now) {
                         rechecks.pop_front();
+                        due = true;
                     }
+                    if !due {
+                        self.read(true).await;
+                        retry = retry.filter(|_| self.failing()).map(|(_, pause)| {
+                            let pause = (pause * 2).min(SOURCE_RETRY_LAST);
+                            (Instant::now() + pause, pause)
+                        });
+                        continue;
+                    }
+                }
+                () = self.failed.notified() => {
+                    retry = retry.or_else(first_retry);
+                    continue;
                 }
                 () = self.wake.notified() => {
                     let start = Instant::now();
@@ -456,6 +522,7 @@ impl Indexer {
                 }
             }
             self.refresh().await;
+            full = next_full();
         }
     }
 
@@ -480,19 +547,46 @@ impl Indexer {
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
     }
 
+    /// Reads all sources.
     pub async fn refresh(&self) {
+        self.read(false).await;
+        self.read_once.store(true, Ordering::SeqCst);
+    }
+
+    /// Reads all sources or, with `only_failed`, those that could not be read
+    /// the last time.
+    async fn read(&self, only_failed: bool) {
+        self.reading.fetch_add(1, Ordering::SeqCst);
+        self.read_sources(only_failed).await;
+        self.reading.fetch_sub(1, Ordering::SeqCst);
+        if self.failing() {
+            self.failed.notify_one();
+        }
+    }
+
+    async fn read_sources(&self, only_failed: bool) {
         let mut progress = self.progress.lock().await;
         let started = Instant::now();
-        *lock(&self.last_attempt) = Some(started);
-        let first = progress.last_attempt.replace(started).is_none();
+        let mut first = false;
+        if only_failed {
+            // The age of the index counts for the other sources, so it stays.
+            if !self.failing() {
+                return;
+            }
+        } else {
+            *lock(&self.last_attempt) = Some(started);
+            first = progress.last_attempt.replace(started).is_none();
+        }
         let previous = self.catalog().await;
         let mut entries = Vec::new();
         let mut seen = BTreeSet::new();
         let mut complete = true;
         for (index, source) in self.sources.iter().enumerate() {
-            let watched = self.watches[index].is_some();
-            let changed = self.dirty[index].swap(false, Ordering::SeqCst);
-            let listed = if watched && !changed {
+            let skipped = only_failed && !lock(&self.errors).contains_key(&source.id);
+            let listed = if skipped
+                || (!self.dirty[index].swap(false, Ordering::SeqCst)
+                    && self.watches[index].is_some())
+            {
                 None
             } else {
                 Some(source.list().await)

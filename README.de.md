@@ -100,6 +100,7 @@ Konfiguration liegen im Speicher, Pakete werden beim Durchströmen geprüft, und
 | Start | die Quellen werden einmal gelesen |
 | Webhook | sie werden nach 3 Sekunden und noch einmal nach 2 und 10 Minuten gelesen (`recheck`), weil Dateien oft erst nach der Meldung eines Releases angehängt werden |
 | Ein Gerät fragt, und der Index ist älter als `max_age` (1 Stunde) | sie werden einmal gelesen, egal wie viele Geräte fragen |
+| Eine Quelle ließ sich nicht lesen, zum Beispiel weil das Netz noch nicht bereit ist | diese Quelle wird nach 30 Sekunden wieder gelesen, danach immer seltener, höchstens eine Stunde auseinander, bis sie antwortet |
 | In einer Verzeichnisquelle ändert sich eine Datei | dieser Ordner wird gelesen |
 | `config.toml`, ein Geheimnis oder Zertifikat ändert sich | es wird geprüft und übernommen. Ist es fehlerhaft, bleibt die laufende Konfiguration |
 | `SIGHUP` (`docker kill -s HUP spkfeed`) | beides |
@@ -143,8 +144,8 @@ Deutsch und Englisch.
 
 Das Paket läuft als eigener Benutzer ohne root und lauscht auf Port 8095.
 Einstellungen, Token und Feed-Geheimnis liegen im Datenordner des Pakets, den
-DSM bei Updates von SPK Feed und von DSM selbst behält; die Feed-Adresse ändert
-sich also nie. Nur DSM-Administratoren können die App öffnen und Einstellungen
+DSM bei Updates von SPK Feed und von DSM selbst behält; die Feed-Adresse bleibt
+also gleich, bis du im Reiter *Einstellungen* eine neue erzeugst. Nur DSM-Administratoren können die App öffnen und Einstellungen
 ändern.
 
 Quellen: Der Reiter *Quellen* zeigt jede Quelle mit ihren Repositorys; jede lässt
@@ -156,6 +157,13 @@ Assistent schaltet sie selbst ein, wenn die gewählten Repositorys nur dort
 SPK-Dateien haben. Ohne Token erlaubt GitHub 60 Anfragen pro Stunde: Der Assistent
 prüft zuerst die zuletzt geänderten Repositorys und sagt, wenn die Grenze erreicht
 ist. Optionen für den ganzen Feed stehen im Reiter *Einstellungen*.
+
+Paket-Zentrum: Es führt eine eigene Liste der Paketquellen und merkt sich deren
+Antworten. Die Übersicht sagt, wenn der Feed dort fehlt, mit einer alten Adresse
+eingetragen ist oder Beta-Versionen auf dieser NAS nicht ankommen, jeweils mit
+einem Knopf, der das behebt. Nach einer Änderung lässt die App das Paket-Zentrum
+derselben NAS den Feed neu lesen. Zeigen andere Geräte noch den alten Stand, dort
+die Adresse unter *Einstellungen › Paketquellen* entfernen und neu eintragen.
 
 Von außen: *Von außen erreichbar machen* in der Übersicht fragt nach einem Namen
 deiner Domain, legt im Reverse Proxy von DSM eine Regel an (HTTPS auf Port 443 für

@@ -97,6 +97,7 @@ changes are reported by the kernel (inotify) instead of being looked for.
 | Start | the sources are read once |
 | Webhook | they are read after 3 seconds and again after 2 and 10 minutes (`recheck`), because files are often attached after a release was announced |
 | A device asks and the index is older than `max_age` (1 hour) | they are read once, however many devices ask |
+| A source could not be read, for example because the network is not up yet | that source is tried again after 30 seconds, then ever more rarely, at most an hour apart, until it answers |
 | A file changes in a directory source | that folder is read |
 | `config.toml`, a secret or certificate changes | it is checked and applied. If it is wrong, the running configuration stays |
 | `SIGHUP` (`docker kill -s HUP spkfeed`) | both |
@@ -139,7 +140,7 @@ German.
 The package runs as its own user without root and listens on port 8095. Its
 settings, the token and the feed secret live in the package's data folder,
 which DSM keeps when SPK Feed or DSM itself is updated, so the feed address
-never changes. Only DSM administrators can open the app and change settings.
+stays the same until you create a new one in the *Settings* tab. Only DSM administrators can open the app and change settings.
 
 Sources: the *Sources* tab lists every source with its repositories; each can be
 changed or removed, and further ones added, for example a Forgejo and a GitHub
@@ -150,6 +151,13 @@ itself when the chosen repositories have SPK files only in pre-releases. Without
 a token GitHub allows 60 requests an hour: the assistant checks the most recently
 changed repositories first and says when the limit is reached. Options for the
 whole feed are in the *Settings* tab.
+
+Package Center: it keeps its own list of sources and remembers what they
+answered. The overview says when the feed is missing there, when it is entered
+with an old address, or when beta versions do not reach this NAS, each with a
+button that fixes it. After a change the app makes Package Center on the same NAS
+read the feed again. On other devices, remove the address under *Settings ›
+Package Sources* and add it again if they still show the old state.
 
 From outside: *Reach from outside* in the overview asks for a name of your
 domain, adds a rule to the DSM reverse proxy (HTTPS on port 443 for that name to

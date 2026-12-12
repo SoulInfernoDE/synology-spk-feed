@@ -313,6 +313,7 @@ pub fn handle(var: &Path, request: &Value) -> Value {
         "discover" => discover(var, request),
         "save" => save(var, request),
         "log" => Ok(log(var)),
+        "renew_secret" => renew_secret(var),
         _ => Err("unknown_action".to_owned()),
     };
     match result {
@@ -554,6 +555,19 @@ fn save(var: &Path, request: &Value) -> Result<Value, String> {
         "restart_needed": old_port.is_some_and(|p| p != config.server.listen.port()),
         "sources": sources.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
     }))
+}
+
+/// Replaces the secret in the address of the private feed. The service notices
+/// the changed file; from then on the old address answers like an unknown one.
+fn renew_secret(var: &Path) -> Result<Value, String> {
+    let config = Config::load(&var.join("config.toml")).map_err(|e| format!("config: {e}"))?;
+    if !config.feeds.iter().any(|f| f.secret_file.is_some()) {
+        return Err("not_private".into());
+    }
+    let secret = crate::sign::random_secret().map_err(|e| format!("internal: {e}"))?;
+    write_private(&var.join(setup::SECRETS), FEED_SECRET, &secret)
+        .map_err(|e| format!("write: {e}"))?;
+    Ok(json!({"feed_path": format!("/private/{secret}")}))
 }
 
 fn write_private(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
@@ -1055,6 +1069,39 @@ mod tests {
         assert!(!secrets.join(TOKEN).exists());
         let config = std::fs::read_to_string(var.path().join("config.toml")).unwrap();
         assert!(!config.contains("token_file"), "{config}");
+    }
+
+    #[test]
+    fn the_address_of_a_private_feed_is_renewed() {
+        let var = tempfile::tempdir().unwrap();
+        let secrets = var.path().join(setup::SECRETS);
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::write(secrets.join(FEED_SECRET), "s3cret-path-long-enough-0123\n").unwrap();
+        let save = |private: bool| {
+            let settings = json!({"beta": "channel", "max_age": "1h", "port": 8095, "private": private,
+                "sources": [{"kind": "github-releases", "repos": ["me/two"], "token": "g1thub"}]});
+            let saved = handle(var.path(), &json!({"action": "save", "settings": settings}));
+            assert_eq!(saved["ok"], true, "{saved}");
+        };
+        save(true);
+        let renewed = handle(var.path(), &json!({"action": "renew_secret"}));
+        assert_eq!(renewed["ok"], true, "{renewed}");
+        let path = renewed["feed_path"].as_str().unwrap();
+        assert!(path.starts_with("/private/") && path.len() > 40, "{path}");
+        assert!(!path.contains("s3cret"));
+        let state = handle(var.path(), &json!({"action": "state"}));
+        assert_eq!(state["feed_path"], path);
+        assert_eq!(state["tokens_set"]["source"], true, "the token stays");
+        let mode = std::fs::metadata(secrets.join(FEED_SECRET))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // Nothing to renew in a feed without a secret.
+        save(false);
+        let refused = handle(var.path(), &json!({"action": "renew_secret"}));
+        assert_eq!(refused["error"], "not_private");
     }
 
     #[test]

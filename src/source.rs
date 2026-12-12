@@ -273,6 +273,11 @@ impl Source {
             .unwrap_or_default()
     }
 
+    /// Takes over what the same source knew before a reload.
+    pub fn inherit(&self, old: &Self) {
+        self.note_skipped(old.skipped_prereleases().into_iter().collect());
+    }
+
     fn note_skipped(&self, found: BTreeSet<String>) {
         if let Ok(mut set) = self.skipped_prereleases.lock() {
             *set = found;

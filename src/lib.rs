@@ -22,6 +22,7 @@ pub mod watch;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -46,7 +47,18 @@ pub fn build_store(config: &Config) -> Result<Arc<Store>, String> {
     })
 }
 
+/// First pause before a source that could not be read is tried again.
+const RETRY: Duration = Duration::from_secs(30);
+
 pub fn build_indexer(config: &Config, store: Arc<Store>) -> Result<Arc<Indexer>, String> {
+    indexer_with_retry(config, store, RETRY)
+}
+
+fn indexer_with_retry(
+    config: &Config,
+    store: Arc<Store>,
+    retry: Duration,
+) -> Result<Arc<Indexer>, String> {
     let sources = config
         .sources
         .iter()
@@ -57,6 +69,7 @@ pub fn build_indexer(config: &Config, store: Arc<Store>) -> Result<Arc<Indexer>,
         interval: config.cache.refresh_interval,
         recheck: config.cache.recheck.clone(),
         max_age: config.cache.max_age,
+        retry: Some(retry),
     };
     let indexer = Indexer::new(sources, store, schedule, config.limits.max_spk_bytes);
     // Set by the DSM package for its web interface.
@@ -109,6 +122,7 @@ pub struct App {
     signer: Arc<Signer>,
     running: RwLock<Arc<Running>>,
     reloading: tokio::sync::Mutex<()>,
+    retry: Duration,
 }
 
 fn digest(config: &Config) -> Vec<u8> {
@@ -132,9 +146,14 @@ fn hash(settings: &str, files: BTreeSet<PathBuf>) -> Vec<u8> {
 impl App {
     /// Must run inside a Tokio runtime.
     pub fn new(config: Config) -> Result<Arc<Self>, String> {
+        Self::with_retry(config, RETRY)
+    }
+
+    /// Like `new`, with another first pause before a failed source is tried again.
+    pub fn with_retry(config: Config, retry: Duration) -> Result<Arc<Self>, String> {
         let store = build_store(&config)?;
         let signer = Arc::new(signer(&config)?);
-        let indexer = build_indexer(&config, Arc::clone(&store))?;
+        let indexer = indexer_with_retry(&config, Arc::clone(&store), retry)?;
         let running = Self::prepare(config, indexer, &signer)?;
         let running = Arc::new(Self::launch(running, true));
         Ok(Arc::new(Self {
@@ -142,6 +161,7 @@ impl App {
             signer,
             running: RwLock::new(running),
             reloading: tokio::sync::Mutex::new(()),
+            retry,
         }))
     }
 
@@ -210,14 +230,22 @@ impl App {
         if fixed(&config) != fixed(&old.config) {
             return Err(t!("reload-needs-restart"));
         }
-        // Only a change to the sources is a reason to read them.
-        let sources = sources_digest(&config) != old.sources;
-        let indexer = build_indexer(&config, Arc::clone(&self.store))?;
-        indexer.inherit(&old.indexer).await;
+        // Only a change to the sources is a reason to read them, or a read
+        // that is still running and ends together with the old configuration.
+        let same_sources = sources_digest(&config) == old.sources && old.indexer.settled();
+        let indexer = indexer_with_retry(&config, Arc::clone(&self.store), self.retry)?;
+        indexer.inherit(&old.indexer, same_sources).await;
         let prepared = Self::prepare(config, indexer, &self.signer)?;
-        let running = Arc::new(Self::launch(prepared, sources));
+        let running = Arc::new(Self::launch(prepared, !same_sources));
         *self.running.write().unwrap_or_else(PoisonError::into_inner) = running;
         Ok(Reload::Applied)
+    }
+
+    /// Names of all packages in the index.
+    pub async fn packages(&self) -> Vec<String> {
+        let catalog = self.current().indexer.catalog().await;
+        let names = catalog.entries.iter().map(|e| e.meta.package.clone());
+        names.collect()
     }
 
     /// Reads the sources now.

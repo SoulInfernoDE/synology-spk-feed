@@ -171,7 +171,8 @@
     data: null,
     wizard: null,
     settings: null,
-    expose: null
+    expose: null,
+    center: null
   };
 
   const KINDS = ["forgejo-releases", "github-releases", "forgejo-packages", "directory"];
@@ -214,12 +215,12 @@
   async function saveSettings(settings, holder, onError) {
     holder.busy = true; refresh();
     const answer = await api("save", { settings: settings });
+    if (answer.ok) centerMark("pending");
     holder.busy = false;
     if (!answer.ok) { onError(errText(answer)); return false; }
     toast(answer.restart_needed ? t("toast.saved_restart") : t("toast.saved"));
     await load();
-    // Give the service a moment to read its sources before showing them.
-    setTimeout(async () => { if (!S.wizard && await load()) refresh(); }, 4000);
+    settle();
     return true;
   }
 
@@ -330,26 +331,233 @@
       button(t("btn.copy"), { kind: "ghost", extra: "copy", onclick: () => copy(item.url) }));
   }
 
+  // ---------------------------------------------------------------------------
+  // Package Center of this NAS: it keeps its own list of sources and remembers
+  // what they answered, so it has to be told about changes.
+  // ---------------------------------------------------------------------------
+
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  // What Package Center last read, so that it is asked to read again only when needed.
+  function centerMark(value) {
+    try {
+      if (value === undefined) return localStorage.getItem("spkfeed.center");
+      localStorage.setItem("spkfeed.center", String(value));
+    } catch (e) { /* no storage: it is read again once more often */ }
+    return null;
+  }
+
+  function changedMark() { return String((S.data.status && S.data.status.changed) || 0); }
+
+  // "current", "old" (an address of SPK Feed that no longer works) or null (another source).
+  function feedState(address) {
+    const d = S.data;
+    let url;
+    try { url = new URL(address); } catch (e) { return null; }
+    const port = String(d.settings.port);
+    const here = ["127.0.0.1", "localhost", "[::1]", location.hostname].includes(url.hostname) && url.port === port;
+    const named = (d.settings.public_urls || []).some((u) => {
+      try { return new URL(u).host === url.host; } catch (e) { return false; }
+    });
+    const path = url.pathname.replace(/\/+$/, "");
+    const secret = /\/private\/[^/]+$/.test(path);
+    if (d.settings.private) {
+      if (secret && path.endsWith(d.feed_path)) return "current";
+      return (here || named) && (secret || path === "") ? "old" : null;
+    }
+    if (!here && !named) return null;
+    return secret ? "old" : "current";
+  }
+
+  // Fills S.center; null when DSM does not say (then nothing is claimed).
+  async function checkCenter() {
+    try {
+      const [listed, setting] = await Promise.all([
+        dsm("SYNO.Core.Package.Feed", "list", 1, {}),
+        dsm("SYNO.Core.Package.Setting", "get", 1, {})
+      ]);
+      if (!listed || !listed.success) throw new Error("dsm");
+      const feeds = (listed.data && listed.data.items) || [];
+      const channel = setting && setting.success && setting.data ? setting.data.update_channel : undefined;
+      S.center = {
+        current: feeds.filter((f) => feedState(f.feed) === "current"),
+        old: feeds.filter((f) => feedState(f.feed) === "old"),
+        beta: channel === undefined ? null : channel === true || channel === "beta"
+      };
+    } catch (e) {
+      S.center = null;
+    }
+    return S.center;
+  }
+
+  // Makes Package Center ask its sources again. It would otherwise keep
+  // showing what they answered before a change.
+  async function reloadCenter() {
+    const mark = changedMark();
+    try {
+      const answer = await dsm("SYNO.Core.Package.Server", "list", 2, { blforcereload: true, blloadothers: true });
+      if (!answer || !answer.success) return false;
+      centerMark(mark);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function showAgain() {
+    renderHealth();
+    if (!S.wizard && !S.expose && (S.tab === "overview" || S.tab === "sources")) refresh();
+  }
+
+  // After a change: the service reads its sources, which can take a while.
+  // Follows it for a minute and hands every new state to Package Center.
+  let settling = 0;
+  async function settle() {
+    const run = ++settling;
+    let seen = null;
+    for (const pause of [4, 4, 7, 10, 15, 20]) {
+      await sleep(pause * 1000);
+      if (run !== settling) return;
+      const answer = await api("state");
+      if (run !== settling) return;
+      if (!answer.ok) continue;
+      S.data = answer;
+      const first = seen === null;
+      if (!first && seen === changedMark()) continue;
+      seen = changedMark();
+      await checkCenter();
+      if (run !== settling) return;
+      showAgain();
+      if (S.center && S.center.current.length) await reloadCenter();
+    }
+  }
+
+  // Package Center refuses a name it already has.
+  async function freeName(wanted) {
+    const listed = await dsm("SYNO.Core.Package.Feed", "list", 1, {});
+    const names = new Set(((listed && listed.data && listed.data.items) || []).map((f) => f.name));
+    let name = wanted;
+    for (let n = 2; names.has(name); n++) name = wanted + " " + n;
+    return name;
+  }
+
+  async function addFeed(wanted, url, tries) {
+    const name = await freeName(wanted || "SPK Feed");
+    for (let i = 0; i < tries; i++) {
+      if (i) await sleep(1500);
+      // Package Center asks the address before it accepts it.
+      const added = await dsm("SYNO.Core.Package.Feed", "add", 1,
+        { list: JSON.stringify({ name: name, feed: url }) });
+      if (added && added.success) return true;
+    }
+    return false;
+  }
+
   async function addToPackageCenter(btn) {
     const d = S.data;
-    const url = "http://127.0.0.1:" + d.settings.port + d.feed_path;
     btn.disabled = true;
     try {
-      const listed = await dsm("SYNO.Core.Package.Feed", "list", 1, {});
-      const items = (listed && listed.data && listed.data.items) || [];
-      if (items.some((i) => i.feed === url)) {
+      await checkCenter();
+      if (S.center && S.center.current.length) {
         toast(t("toast.already_added"));
-        return;
+      } else if (await addFeed("SPK Feed", "http://127.0.0.1:" + d.settings.port + d.feed_path, 2)) {
+        toast(t("toast.added"));
+        await checkCenter();
+        await reloadCenter();
+      } else {
+        toast(t("err.center_add"), true);
       }
-      const added = await dsm("SYNO.Core.Package.Feed", "add", 1,
-        { list: JSON.stringify({ name: "SPK Feed", feed: url }) });
-      if (added && added.success) toast(t("toast.added"));
-      else toast(t("err.dsm"), true);
     } catch (e) {
       toast(t("err.dsm"), true);
     } finally {
       btn.disabled = false;
+      showAgain();
     }
+  }
+
+  // Replaces addresses that no longer work. Returns whether all were accepted.
+  async function replaceOld() {
+    await checkCenter();
+    if (!S.center) return false;
+    const d = S.data, old = S.center.old;
+    if (!old.length) return true;
+    const known = new Set(S.center.current.map((f) => f.feed));
+    const removed = await dsm("SYNO.Core.Package.Feed", "delete", 1, { list: JSON.stringify(old.map((f) => f.feed)) });
+    if (!removed || !removed.success) return false;
+    let all = true;
+    for (const f of old) {
+      const base = f.feed.replace(/\/+$/, "").replace(/\/private\/[^/]+$/, "");
+      const url = base + d.feed_path;
+      if (known.has(url)) continue;
+      known.add(url);
+      if (!await addFeed(f.name, url, 6)) all = false;
+    }
+    await checkCenter();
+    if (S.center && S.center.current.length) await reloadCenter();
+    return all;
+  }
+
+  async function replaceOldAddress(btn) {
+    btn.disabled = true;
+    btn.textContent = t("btn.working");
+    let ok = false;
+    try { ok = await replaceOld(); } catch (e) { ok = false; }
+    toast(t(ok ? "toast.center_replaced" : "err.center_add"), !ok);
+    showAgain();
+  }
+
+  async function refreshCenter(btn) {
+    btn.disabled = true;
+    btn.textContent = t("btn.working");
+    const ok = await reloadCenter();
+    toast(t(ok ? "toast.center_fresh" : "err.dsm"), !ok);
+    showAgain();
+  }
+
+  async function alwaysOfferBeta(btn) {
+    btn.disabled = true;
+    const settings = clone(S.data.settings);
+    settings.beta = "always";
+    await saveSettings(settings, { busy: false }, (err) => toast(err, true));
+    render();
+  }
+
+  async function renewAddress(btn) {
+    if (!window.confirm(t("renew.confirm"))) return;
+    btn.disabled = true;
+    btn.textContent = t("btn.working");
+    const answer = await api("renew_secret");
+    if (!answer.ok) {
+      toast(errText(answer), true);
+      renderSettings();
+      return;
+    }
+    centerMark("pending");
+    await load();
+    let ok = false;
+    try { ok = await replaceOld(); } catch (e) { ok = false; }
+    toast(t(ok ? "toast.renewed" : "err.center_add"), !ok);
+    go("overview");
+  }
+
+  // What keeps updates from this NAS, each with a button that fixes it.
+  function centerNotices(groups) {
+    const c = S.center, d = S.data;
+    if (!c) return [];
+    const note = (title, text, label, action) => el("div", { class: "notice" },
+      el("div", { style: "flex:1" }, el("b", {}, title), text),
+      button(label, { extra: "small", onclick: (e) => action(e.currentTarget) }));
+    const list = [];
+    if (c.old.length) list.push(note(t("center.old_title"), t("center.old"), t("center.replace"), replaceOldAddress));
+    else if (!c.current.length) list.push(note(t("center.missing_title"), t("center.missing"), t("btn.add_here"), addToPackageCenter));
+    const held = d.settings.beta === "channel" && c.beta === false ? groups.filter((g) => g.newest.beta) : [];
+    if (held.length) {
+      const names = held.map((g) => g.newest.name || g.package);
+      list.push(note(t("center.beta_title"),
+        t("center.beta", { list: names.slice(0, 5).join(", ") + (names.length > 5 ? " …" : "") }),
+        t("center.beta_fix"), alwaysOfferBeta));
+    }
+    return list;
   }
 
   // ---------------------------------------------------------------------------
@@ -447,6 +655,7 @@
     }
     toast(t("expose.done"));
     await load();
+    settle();
     S.expose = null;
     render();
   }
@@ -521,16 +730,21 @@
     }
     const groups = groupPackages(status.packages || []);
     const errors = (status.sources || []).filter((s) => s.error);
-    const addBtn = button(t("btn.add_here"), { kind: "ghost", onclick: (e) => addToPackageCenter(e.currentTarget) });
+    const c = S.center;
+    // Without an answer from DSM the button stays; a missing entry has its own notice.
+    const centerBtn = !c
+      ? button(t("btn.add_here"), { kind: "ghost", onclick: (e) => addToPackageCenter(e.currentTarget) })
+      : c.current.length ? button(t("btn.center_refresh"), { kind: "ghost", onclick: (e) => refreshCenter(e.currentTarget) }) : null;
     fill(view(), el("div", { class: "stack" },
       el("section", { class: "hero" }, svg(WAVES, "waves"),
         el("h1", {}, t("hero.title")),
         el("p", {}, d.settings.private ? t("hero.private") : t("hero.public")),
         addresses().map(addressRow),
-        el("div", { class: "actions" }, addBtn,
+        el("div", { class: "actions" }, centerBtn,
           S.expose ? null : button(t("btn.expose"), { kind: "ghost", onclick: openExpose }),
           button(t("btn.settings"), { kind: "ghost", onclick: () => go("settings") }))),
       S.expose ? exposeCard() : null,
+      centerNotices(groups),
       errors.map((e) => el("div", { class: "notice bad" },
         el("div", {}, el("b", {}, t("notice.source_failed")), e.error))),
       (status.sources || []).filter((st) => (st.prereleases_left_out || []).length).map((st) => {
@@ -900,6 +1114,9 @@
       el("h2", {}, t("opt.title")),
       el("p", { class: "sub" }, t("opt.general_sub")),
       generalOptions(x.s),
+      S.data.settings.private ? field(t("renew.title"),
+        el("div", {}, button(t("renew.button"), { extra: "small", disabled: x.busy, onclick: (e) => renewAddress(e.currentTarget) })),
+        t("renew.hint")) : null,
       x.error ? el("div", { class: "notice bad" }, el("div", {}, el("b", {}, t("err.title")), x.error)) : null,
       el("div", { class: "footer-actions" }, el("span"),
         button(x.busy ? t("btn.saving") : t("btn.save"), {
@@ -942,6 +1159,11 @@
     if (await load()) {
       if (!S.data.configured) S.tab = "overview";
       render();
+      if (!S.data.configured) return;
+      await checkCenter();
+      showAgain();
+      // Something changed while this window was closed.
+      if (S.center && S.center.current.length && centerMark() !== changedMark()) await reloadCenter();
     }
   })();
 })();

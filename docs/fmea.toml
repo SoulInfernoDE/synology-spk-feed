@@ -86,6 +86,15 @@ tests = ["ui_api::several_sources_are_added_changed_and_removed"]
 en = ["A token stays behind or goes to the wrong source", "A removed source can still be read with its token, or a source uses another one's rights", "The app keeps several sources, each with its own token", "Every source keeps a fixed id and its own token file; saving removes the token files no source uses any more; ids that clash get free ones"]
 de = ["Ein Token bleibt liegen oder landet bei der falschen Quelle", "Eine entfernte Quelle bleibt mit ihrem Token lesbar, oder eine Quelle nutzt die Rechte einer anderen", "Die App verwaltet mehrere Quellen, jede mit eigenem Token", "Jede Quelle behält eine feste Kennung und eine eigene Token-Datei; beim Speichern werden Token-Dateien entfernt, die keine Quelle mehr nutzt; doppelte Kennungen bekommen freie"]
 
+[[area.row]]
+id = "A10"
+severity = 7
+before = [3, 7] # occurrence, detection
+after = [2, 2]
+tests = ["ui_api::the_address_of_a_private_feed_is_renewed"]
+en = ["The secret address is known to someone it should not be", "Strangers load private packages", "The app could not replace the secret", "A button creates a new one; the old address then answers like an unknown one. Download links already handed out stay valid until they expire (7 days)"]
+de = ["Die geheime Adresse ist jemandem bekannt, der sie nicht haben sollte", "Fremde laden private Pakete", "Die App konnte das Geheimnis nicht ersetzen", "Ein Knopf erzeugt ein neues; die alte Adresse antwortet dann wie eine unbekannte. Schon ausgegebene Download-Links gelten noch bis zu ihrem Ablauf (7 Tage)"]
+
 [[area]]
 en = "Packages"
 de = "Pakete"
@@ -197,6 +206,24 @@ after = [3, 2]
 tests = ["ui_api::github_owner_takes_what_people_type"]
 en = ["The app shows GitHub repositories as empty", "SPK files are not found, the source is set up wrong", "Without a token GitHub allows 60 requests an hour; one search used one per repository", "Recently pushed repositories first, the limit is read before, 15 requests are left for the service, and it stops the search with a message and the time it ends, unchecked repositories are marked; addresses such as https://github.com/name are taken. Checked in Virtual DSM"]
 de = ["Die App zeigt GitHub-Repositorys als leer", "SPK-Dateien werden nicht gefunden, die Quelle wird falsch eingerichtet", "Ohne Token erlaubt GitHub 60 Anfragen pro Stunde; eine Suche brauchte eine pro Repository", "Zuletzt geänderte Repositorys zuerst, die Grenze wird vorher gelesen, 15 Anfragen bleiben für den Dienst, und sie beendet die Suche mit einer Meldung und der Uhrzeit, ab der es weitergeht, ungeprüfte Repositorys sind markiert; Adressen wie https://github.com/name werden angenommen. In Virtual DSM geprüft"]
+
+[[area.row]]
+id = "P13"
+severity = 5
+before = [6, 7] # occurrence, detection
+after = [2, 5]
+tests = ["ui_api::the_address_of_a_private_feed_is_renewed"]
+en = ["Package Center shows no updates although the feed offers them", "Devices stay on old versions, the app shows nothing wrong", "The feed is missing in Package Center or entered with an old address, beta versions are switched off there, or Package Center still shows what the feed answered before a change", "The app reads the sources of Package Center on its NAS, names each of these cases with a button that fixes it, and makes Package Center read again after a change. On other devices only removing and adding the address again helps. Found on a real NAS, checked in Virtual DSM"]
+de = ["Das Paket-Zentrum zeigt keine Updates, obwohl der Feed sie anbietet", "Geräte bleiben auf alten Versionen, die App zeigt keinen Fehler", "Der Feed fehlt im Paket-Zentrum oder steht dort mit einer alten Adresse, Beta-Versionen sind dort ausgeschaltet, oder das Paket-Zentrum zeigt noch, was der Feed vor einer Änderung geantwortet hat", "Die App liest die Paketquellen des Paket-Zentrums ihrer NAS, nennt jeden dieser Fälle mit einem Knopf, der ihn behebt, und lässt das Paket-Zentrum nach einer Änderung neu lesen. Auf anderen Geräten hilft nur, die Adresse zu entfernen und neu einzutragen. Auf einer echten NAS gefunden, in Virtual DSM geprüft"]
+
+[[area.row]]
+id = "P14"
+severity = 5
+before = [5, 6] # occurrence, detection
+after = [2, 2]
+tests = ["retry::a_failed_source_is_tried_again_without_a_request", "retry::a_failed_source_is_tried_again_after_other_settings_changed", "retry::settings_changed_while_reading_do_not_lose_packages"]
+en = ["A source stays unread for up to an hour", "Packages are missing after a restart of the NAS or after two quick changes", "The NAS starts before its network is up and only the next request after max_age read again; a second change ended a read that was still running", "A source that failed is tried again on its own after 30 seconds, then ever more rarely, at most an hour apart, without reading the others; a read cut off by a change starts again"]
+de = ["Eine Quelle bleibt bis zu eine Stunde ungelesen", "Pakete fehlen nach einem Neustart der NAS oder nach zwei schnellen Änderungen", "Die NAS startet, bevor ihr Netz bereit ist, und erst die nächste Anfrage nach max_age las erneut; eine zweite Änderung beendete ein noch laufendes Einlesen", "Eine gestörte Quelle wird nach 30 Sekunden von selbst wieder gelesen, danach immer seltener, höchstens eine Stunde auseinander, ohne die anderen zu lesen; ein durch eine Änderung abgebrochenes Einlesen beginnt neu"]
 
 [[area]]
 en = "Secrets"
