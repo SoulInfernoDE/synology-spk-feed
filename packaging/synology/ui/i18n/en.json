@@ -206,5 +206,12 @@
  "renew.title": "Secret address",
  "renew.hint": "If the address has reached someone it should not have, create a new one. The old one stops working at once; download links already handed out stay valid until they expire.",
  "renew.button": "Create new address",
- "renew.confirm": "Create a new address? The old one stops working at once. SPK Feed replaces it in Package Center on this NAS; on all other devices you have to enter the new one."
+ "renew.confirm": "Create a new address? The old one stops working at once. SPK Feed replaces it in Package Center on this NAS; on all other devices you have to enter the new one.",
+ "btn.index_refresh": "Refresh index",
+ "btn.index_running": "Reading sources …",
+ "toast.index_same": "Index refreshed, nothing new.",
+ "toast.index_one": "Index refreshed, 1 new version.",
+ "toast.index_new": "Index refreshed, {n} new versions.",
+ "toast.index_failed": "Not all sources could be read. The overview says why.",
+ "toast.index_slow": "Reading takes longer than usual. New versions appear here once it is done."
 }

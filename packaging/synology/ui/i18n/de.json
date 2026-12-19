@@ -206,5 +206,12 @@
  "renew.title": "Geheime Adresse",
  "renew.hint": "Ist die Adresse in falsche Hände geraten, erzeugen Sie eine neue. Die alte gilt dann sofort nicht mehr; schon ausgegebene Download-Links gelten noch bis zu ihrem Ablauf.",
  "renew.button": "Adresse neu erzeugen",
- "renew.confirm": "Eine neue Adresse erzeugen? Die alte gilt dann sofort nicht mehr. Im Paket-Zentrum dieser NAS ersetzt SPK Feed sie selbst, auf allen anderen Geräten müssen Sie die neue eintragen."
+ "renew.confirm": "Eine neue Adresse erzeugen? Die alte gilt dann sofort nicht mehr. Im Paket-Zentrum dieser NAS ersetzt SPK Feed sie selbst, auf allen anderen Geräten müssen Sie die neue eintragen.",
+ "btn.index_refresh": "Index auffrischen",
+ "btn.index_running": "Quellen werden gelesen …",
+ "toast.index_same": "Index aufgefrischt, nichts Neues.",
+ "toast.index_one": "Index aufgefrischt, 1 neue Version.",
+ "toast.index_new": "Index aufgefrischt, {n} neue Versionen.",
+ "toast.index_failed": "Nicht alle Quellen ließen sich lesen. Die Übersicht nennt den Grund.",
+ "toast.index_slow": "Das Einlesen dauert länger als sonst. Neues erscheint hier, sobald es fertig ist."
 }

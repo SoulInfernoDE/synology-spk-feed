@@ -158,3 +158,57 @@ async fn settings_changed_while_reading_do_not_lose_packages() {
         .unwrap();
     assert!(until(&app, &["flaky", "steady"]).await);
 }
+
+#[tokio::test]
+async fn a_refresh_asked_for_reads_at_once_and_reports_back() {
+    let state = Arc::new(Backend::default());
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(backend(Arc::clone(&state)).await, dir.path(), "channel");
+    let store = spkfeed::build_store(&config).unwrap();
+    let indexer = spkfeed::build_indexer(&config, store).unwrap();
+    let path = dir.path().join("status.json");
+    indexer.set_status_file(path.clone());
+    let status =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+    indexer.refresh().await;
+    let before = status();
+    assert!(before["answered"].is_null());
+    // Nothing new: the sources are asked again, and the request is named.
+    indexer.refresh_now("first").await;
+    assert_eq!(state.asked[0].load(Ordering::SeqCst), 2);
+    let after = status();
+    assert_eq!(after["answered"], "first");
+    assert_eq!(after["changed"], before["changed"]);
+    assert_eq!(after["packages"], before["packages"]);
+    // A failure is reported as well, and a later read keeps the answer.
+    state.down.store(true, Ordering::SeqCst);
+    indexer.refresh_now("second").await;
+    let failed = status();
+    assert_eq!(failed["answered"], "second");
+    assert!(failed["sources"][0]["error"].is_string(), "{failed}");
+    state.down.store(false, Ordering::SeqCst);
+    indexer.refresh().await;
+    let recovered = status();
+    assert_eq!(recovered["answered"], "second");
+    assert!(recovered["sources"][0]["error"].is_null(), "{recovered}");
+}
+
+#[tokio::test]
+async fn a_refresh_asked_for_survives_changed_settings() {
+    let state = Arc::new(Backend::default());
+    let dir = tempfile::tempdir().unwrap();
+    let address = backend(Arc::clone(&state)).await;
+    let app = spkfeed::App::new(config(address, dir.path(), "channel")).unwrap();
+    assert!(until(&app, &["flaky", "steady"]).await);
+    state.slow.store(true, Ordering::SeqCst);
+    let asking = Arc::clone(&app);
+    let asked = tokio::spawn(async move { asking.refresh_now("x").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = state.asked[1].load(Ordering::SeqCst);
+    app.reload(config(address, dir.path(), "always"))
+        .await
+        .unwrap();
+    asked.await.unwrap();
+    // The read of the old configuration and one of the new one.
+    assert!(state.asked[1].load(Ordering::SeqCst) >= before + 2);
+}

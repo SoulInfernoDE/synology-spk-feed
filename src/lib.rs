@@ -253,6 +253,18 @@ impl App {
         self.current().indexer.trigger();
     }
 
+    /// Reads everything at once and reports `request` as done. If the settings
+    /// change in between, the new sources are read as well.
+    pub async fn refresh_now(&self, request: &str) {
+        loop {
+            let running = self.current();
+            running.indexer.refresh_now(request).await;
+            if Arc::ptr_eq(&running, &self.current()) {
+                return;
+            }
+        }
+    }
+
     pub fn router(self: &Arc<Self>) -> Router {
         async fn forward(State(app): State<Arc<App>>, request: Request) -> Response {
             let router = app.current().router.clone();

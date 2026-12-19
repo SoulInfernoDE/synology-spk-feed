@@ -172,7 +172,8 @@
     wizard: null,
     settings: null,
     expose: null,
-    center: null
+    center: null,
+    reading: false
   };
 
   const KINDS = ["forgejo-releases", "github-releases", "forgejo-packages", "directory"];
@@ -514,6 +515,36 @@
     showAgain();
   }
 
+  // Reads all sources at once and waits until the service says it is done.
+  async function refreshIndex() {
+    if (S.reading) return;
+    const versions = () => ((S.data.status && S.data.status.packages) || []).map((p) => p.source + " " + p.package + " " + p.version + " " + p.archs);
+    const known = new Set(versions());
+    S.reading = true;
+    showAgain();
+    let done = false, problem = null;
+    const asked = await api("refresh");
+    if (!asked.ok) problem = errText(asked);
+    for (let i = 0; !problem && !done && i < 120; i++) {
+      await sleep(1000);
+      const answer = await api("state");
+      if (!answer.ok) continue;
+      S.data = answer;
+      done = !!answer.status && answer.status.answered === asked.request;
+    }
+    if (done) {
+      await checkCenter();
+      if (S.center && S.center.current.length) await reloadCenter();
+    }
+    S.reading = false;
+    showAgain();
+    if (problem) { toast(problem, true); return; }
+    if (!done) { toast(t("toast.index_slow")); return; }
+    if ((S.data.status.sources || []).some((x) => x.error)) { toast(t("toast.index_failed"), true); return; }
+    const fresh = versions().filter((v) => !known.has(v)).length;
+    toast(fresh === 0 ? t("toast.index_same") : fresh === 1 ? t("toast.index_one") : t("toast.index_new", { n: fresh }));
+  }
+
   async function alwaysOfferBeta(btn) {
     btn.disabled = true;
     const settings = clone(S.data.settings);
@@ -740,7 +771,9 @@
         el("h1", {}, t("hero.title")),
         el("p", {}, d.settings.private ? t("hero.private") : t("hero.public")),
         addresses().map(addressRow),
-        el("div", { class: "actions" }, centerBtn,
+        el("div", { class: "actions" },
+          button(S.reading ? t("btn.index_running") : t("btn.index_refresh"), { kind: "ghost", disabled: S.reading, onclick: refreshIndex }),
+          centerBtn,
           S.expose ? null : button(t("btn.expose"), { kind: "ghost", onclick: openExpose }),
           button(t("btn.settings"), { kind: "ghost", onclick: () => go("settings") }))),
       S.expose ? exposeCard() : null,

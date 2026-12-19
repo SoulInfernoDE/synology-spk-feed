@@ -1,5 +1,6 @@
 //! Command line entry point of spkfeed.
 
+use std::collections::BTreeSet;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -396,6 +397,7 @@ async fn serve(config: Config, origin: Origin) -> Result<(), String> {
             }
         )
     );
+    tokio::spawn(requests(Arc::clone(&app)));
     let result = match &config.server.tls {
         Some(tls) => {
             let rustls =
@@ -437,6 +439,35 @@ fn tune(builder: &mut hyper_util::server::conn::auto::Builder<hyper_util::rt::To
 }
 
 type TlsFiles = (axum_server::tls_rustls::RustlsConfig, config::Tls);
+
+/// Reads the sources at once when the app of the DSM package asks for it. The
+/// kernel reports the file with the request.
+async fn requests(app: Arc<App>) {
+    let Some(status) = std::env::var_os("SPKFEED_STATUS_FILE").map(PathBuf::from) else {
+        return;
+    };
+    let path = status.with_file_name(spkfeed::ui_api::REQUEST);
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&asked);
+    let _watching = match watch::files(&BTreeSet::from([path.clone()]), move || notify.notify_one())
+    {
+        Ok(watch) => watch,
+        Err(error) => {
+            tracing::warn!(
+                "{}",
+                t!("watch-failed", path = path.display(), error = error)
+            );
+            return;
+        }
+    };
+    loop {
+        asked.notified().await;
+        // Several requests at once are answered by one refresh, for the last.
+        if let Ok(request) = std::fs::read_to_string(&path) {
+            app.refresh_now(request.trim()).await;
+        }
+    }
+}
 
 /// Applies changes to the configuration, secrets and certificates while the
 /// service runs. Woken by the kernel or by SIGHUP, never by a timer.

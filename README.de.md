@@ -103,7 +103,8 @@ Konfiguration liegen im Speicher, Pakete werden beim Durchströmen geprüft, und
 | Eine Quelle ließ sich nicht lesen, zum Beispiel weil das Netz noch nicht bereit ist | diese Quelle wird nach 30 Sekunden wieder gelesen, danach immer seltener, höchstens eine Stunde auseinander, bis sie antwortet |
 | In einer Verzeichnisquelle ändert sich eine Datei | dieser Ordner wird gelesen |
 | `config.toml`, ein Geheimnis oder Zertifikat ändert sich | es wird geprüft und übernommen. Ist es fehlerhaft, bleibt die laufende Konfiguration |
-| `SIGHUP` (`docker kill -s HUP spkfeed`) | beides |
+| *Index auffrischen* in der App des DSM-Pakets | alle Quellen werden sofort gelesen |
+| `SIGHUP` (`docker kill -s HUP spkfeed`) | die Quellen werden gelesen und `config.toml` geprüft |
 
 Ganz ohne Arbeit, solange es nichts Neues gibt: Webhooks und `max_age = "off"`.
 Skripte können Neues selbst melden:
@@ -157,6 +158,11 @@ Assistent schaltet sie selbst ein, wenn die gewählten Repositorys nur dort
 SPK-Dateien haben. Ohne Token erlaubt GitHub 60 Anfragen pro Stunde: Der Assistent
 prüft zuerst die zuletzt geänderten Repositorys und sagt, wenn die Grenze erreicht
 ist. Optionen für den ganzen Feed stehen im Reiter *Einstellungen*.
+
+Sofort: *Index auffrischen* in der Übersicht liest alle Quellen gleich, statt auf die
+nächste Anfrage nach `max_age` zu warten, sagt, was neu ist, und lässt das
+Paket-Zentrum derselben NAS den Feed neu lesen. Ohne Token zählt jeder Druck gegen
+die 60 Anfragen, die GitHub pro Stunde erlaubt, eine oder mehr je Repository.
 
 Paket-Zentrum: Es führt eine eigene Liste der Paketquellen und merkt sich deren
 Antworten. Die Übersicht sagt, wenn der Feed dort fehlt, mit einer alten Adresse

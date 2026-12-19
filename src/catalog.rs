@@ -263,6 +263,29 @@ pub struct Indexer {
 struct StatusFile {
     path: PathBuf,
     written: String,
+    /// What is in the file, and the last refresh asked for that is done.
+    body: serde_json::Value,
+    answered: Option<String>,
+}
+
+impl StatusFile {
+    fn write(&mut self) -> bool {
+        self.body["answered"] = serde_json::json!(self.answered);
+        match write_atomic(&self.path, self.body.to_string().as_bytes()) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    "{}",
+                    t!(
+                        "status-write-failed",
+                        path = self.path.display(),
+                        error = error
+                    )
+                );
+                false
+            }
+        }
+    }
 }
 
 impl Indexer {
@@ -329,6 +352,8 @@ impl Indexer {
         *lock(&self.status) = Some(StatusFile {
             path,
             written: String::new(),
+            body: serde_json::Value::Null,
+            answered: None,
         });
     }
 
@@ -382,16 +407,9 @@ impl Indexer {
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs())
         );
-        match write_atomic(&file.path, stamped.to_string().as_bytes()) {
-            Ok(()) => file.written = text,
-            Err(error) => tracing::warn!(
-                "{}",
-                t!(
-                    "status-write-failed",
-                    path = file.path.display(),
-                    error = error
-                )
-            ),
+        file.body = stamped;
+        if file.write() {
+            file.written = text;
         }
     }
 
@@ -551,6 +569,21 @@ impl Indexer {
     pub async fn refresh(&self) {
         self.read(false).await;
         self.read_once.store(true, Ordering::SeqCst);
+    }
+
+    /// Reads everything because someone asked for it: watched folders and
+    /// files that failed lately as well. The status file then names the
+    /// request, even when nothing has changed, so that whoever asked knows.
+    pub async fn refresh_now(&self, request: &str) {
+        for dirty in &self.dirty {
+            dirty.store(true, Ordering::SeqCst);
+        }
+        lock(&self.store.failed).clear();
+        self.refresh().await;
+        if let Some(file) = lock(&self.status).as_mut() {
+            file.answered = Some(request.to_owned());
+            file.write();
+        }
     }
 
     /// Reads all sources or, with `only_failed`, those that could not be read

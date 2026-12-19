@@ -100,7 +100,8 @@ changes are reported by the kernel (inotify) instead of being looked for.
 | A source could not be read, for example because the network is not up yet | that source is tried again after 30 seconds, then ever more rarely, at most an hour apart, until it answers |
 | A file changes in a directory source | that folder is read |
 | `config.toml`, a secret or certificate changes | it is checked and applied. If it is wrong, the running configuration stays |
-| `SIGHUP` (`docker kill -s HUP spkfeed`) | both |
+| *Refresh index* in the app of the DSM package | all sources are read at once |
+| `SIGHUP` (`docker kill -s HUP spkfeed`) | the sources are read and `config.toml` is checked |
 
 For no work at all without news, use webhooks and `max_age = "off"`. Scripts
 can report news themselves:
@@ -151,6 +152,11 @@ itself when the chosen repositories have SPK files only in pre-releases. Without
 a token GitHub allows 60 requests an hour: the assistant checks the most recently
 changed repositories first and says when the limit is reached. Options for the
 whole feed are in the *Settings* tab.
+
+Right away: *Refresh index* in the overview reads all sources at once instead of
+waiting for the next request after `max_age`, says what is new and makes Package
+Center on the same NAS read the feed again. Without a token every press counts
+against the 60 requests an hour GitHub allows, one or more per repository.
 
 Package Center: it keeps its own list of sources and remembers what they
 answered. The overview says when the feed is missing there, when it is entered

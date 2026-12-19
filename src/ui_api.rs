@@ -27,6 +27,8 @@ const TOKEN: &str = "source_token";
 const FEED_SECRET: &str = "private_feed";
 const LOG: &str = "spkfeed.log";
 const STATUS: &str = "status.json";
+/// Next to the status file: the name of the refresh the app asks for.
+pub const REQUEST: &str = "refresh.request";
 /// GitHub API requests the search leaves for the service.
 const GITHUB_RESERVE: usize = 15;
 
@@ -314,6 +316,7 @@ pub fn handle(var: &Path, request: &Value) -> Value {
         "save" => save(var, request),
         "log" => Ok(log(var)),
         "renew_secret" => renew_secret(var),
+        "refresh" => ask_refresh(var),
         _ => Err("unknown_action".to_owned()),
     };
     match result {
@@ -568,6 +571,14 @@ fn renew_secret(var: &Path) -> Result<Value, String> {
     write_private(&var.join(setup::SECRETS), FEED_SECRET, &secret)
         .map_err(|e| format!("write: {e}"))?;
     Ok(json!({"feed_path": format!("/private/{secret}")}))
+}
+
+/// Asks the service to read its sources now. It notices the file and puts the
+/// returned name into its status when it is done.
+fn ask_refresh(var: &Path) -> Result<Value, String> {
+    let request = crate::sign::random_secret().map_err(|e| format!("internal: {e}"))?;
+    write_private(var, REQUEST, &request).map_err(|e| format!("write: {e}"))?;
+    Ok(json!({"request": request}))
 }
 
 fn write_private(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
@@ -1069,6 +1080,19 @@ mod tests {
         assert!(!secrets.join(TOKEN).exists());
         let config = std::fs::read_to_string(var.path().join("config.toml")).unwrap();
         assert!(!config.contains("token_file"), "{config}");
+    }
+
+    #[test]
+    fn every_refresh_asked_for_has_its_own_name() {
+        let var = tempfile::tempdir().unwrap();
+        let ask = || {
+            let asked = handle(var.path(), &json!({"action": "refresh"}));
+            assert_eq!(asked["ok"], true, "{asked}");
+            let name = asked["request"].as_str().unwrap().to_owned();
+            assert_eq!(read_trimmed(&var.path().join(REQUEST)).unwrap(), name);
+            name
+        };
+        assert_ne!(ask(), ask());
     }
 
     #[test]
