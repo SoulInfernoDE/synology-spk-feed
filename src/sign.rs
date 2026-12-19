@@ -85,6 +85,9 @@ impl Signer {
     }
 }
 
+/// For links that have to stay the same for good.
+pub const NEVER: u64 = u64::MAX;
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

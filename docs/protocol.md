@@ -49,6 +49,13 @@ filter by `arch` itself.
 }]}
 ```
 
+Package Center does not load `thumbnail` itself. It asks
+`SYNO.Core.Package.Thumb.Server` `get` on the NAS with name, version and link,
+and DSM fetches the picture only when the link equals the one in the list it has
+stored; otherwise it answers with its own shopping bag, without asking the
+server. Links of icons therefore must not change between two answers. For
+installed packages DSM uses the icon of the installed package.
+
 spkfeed sends no `beta` field. DSM 7.4 files packages of other sources with
 `"beta": true` under `beta_packages` of `SYNO.Core.Package.Server` `list`, and
 Package Center's interface does not look there: an installed package then shows

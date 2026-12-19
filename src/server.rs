@@ -366,15 +366,20 @@ fn link_base(
     format!("{proto}://{}", host.unwrap_or("localhost"))
 }
 
+/// What the signature of an icon link covers. A new secret of the feed ends it.
+fn icon_parts<'a>(feed: &'a FeedRuntime, id: &'a str) -> [&'a str; 4] {
+    let secret = feed.secret.as_deref().unwrap_or_default();
+    ["icon", &feed.id, id, secret]
+}
+
 fn links_for(state: &AppState, base: &str, feed: &FeedRuntime, entry: &Entry) -> Links {
     let expires = sign::expiry(state.link_ttl);
     let download_sig = state.signer.sign(&["dl", &feed.id, &entry.asset], expires);
     let icon = |id: &str| {
-        let sig = state.signer.sign(&["icon", &feed.id, id], expires);
-        format!(
-            "{base}{PREFIX}/icon/{}/{id}.png?e={expires}&s={sig}",
-            feed.id
-        )
+        // Without an expiry: Package Center shows an icon only while its link
+        // equals the one in the list DSM has stored.
+        let sig = state.signer.sign(&icon_parts(feed, id), sign::NEVER);
+        format!("{base}{PREFIX}/icon/{}/{id}.png?s={sig}", feed.id)
     };
     let icon_72 = entry.meta.icon_72_id.as_deref().map(icon);
     let icon_256 = entry.meta.icon_256_id.as_deref().map(icon);
@@ -564,6 +569,13 @@ async fn info_page(
 #[derive(serde::Deserialize)]
 struct SignedQuery {
     e: u64,
+    s: String,
+}
+
+#[derive(serde::Deserialize)]
+struct IconQuery {
+    /// Only in links of versions before 0.5.4.
+    e: Option<u64>,
     s: String,
 }
 
@@ -771,7 +783,7 @@ async fn icon(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path((feed_id, file)): Path<(String, String)>,
-    query: Result<Query<SignedQuery>, axum::extract::rejection::QueryRejection>,
+    query: Result<Query<IconQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let ip = client_ip(&state, peer, &headers);
     if state.requests.check_key(&rate_key(ip)).is_err() {
@@ -786,17 +798,21 @@ async fn icon(
     let Ok(Query(signed)) = query else {
         return not_found();
     };
-    if !state
-        .signer
-        .verify(&["icon", &feed_id, id], signed.e, &signed.s)
-    {
+    let Some(feed) = state.feeds.iter().find(|f| f.id == feed_id) else {
+        return not_found();
+    };
+    let genuine = match signed.e {
+        Some(expires) => state
+            .signer
+            .verify(&["icon", &feed_id, id], expires, &signed.s),
+        None => state
+            .signer
+            .verify(&icon_parts(feed, id), sign::NEVER, &signed.s),
+    };
+    if !genuine {
         return error(StatusCode::FORBIDDEN, t!("http-bad-signature"));
     }
-    if !state
-        .feeds
-        .iter()
-        .any(|f| f.id == feed_id && allowed(f, ip))
-    {
+    if !allowed(feed, ip) {
         return not_found();
     }
     if !state.indexer.catalog().await.has_icon(id) {
