@@ -143,6 +143,8 @@ settings, the token and the feed secret live in the package's data folder,
 which DSM keeps when SPK Feed or DSM itself is updated, so the feed address
 stays the same until you create a new one in the *Settings* tab. Only DSM administrators can open the app and change settings.
 
+![SPK Feed sources](docs/screenshots/sources-en.png)
+
 Sources: the *Sources* tab lists every source with its repositories; each can be
 changed or removed, and further ones added, for example a Forgejo and a GitHub
 account side by side. Each source keeps its own token. When a source leaves
@@ -157,6 +159,8 @@ Right away: *Refresh index* in the overview reads all sources at once instead of
 waiting for the next request after `max_age`, says what is new and makes Package
 Center on the same NAS read the feed again. Without a token every press counts
 against the 60 requests an hour GitHub allows, one or more per repository.
+
+![Notices with a button that fixes the cause](docs/screenshots/help-en.png)
 
 Package Center: it keeps its own list of sources and remembers what they
 answered. The overview says when the feed is missing there, when it is entered

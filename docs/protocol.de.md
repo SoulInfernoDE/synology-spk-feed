@@ -54,8 +54,10 @@ Das Paket-Zentrum lädt `thumbnail` nicht selbst. Es fragt auf der NAS
 `SYNO.Core.Package.Thumb.Server` `get` mit Name, Version und Link, und DSM holt das
 Bild nur, wenn der Link dem in seiner gespeicherten Liste gleicht; sonst antwortet es
 mit seiner eigenen Einkaufstasche, ohne den Server zu fragen. Links der Logos dürfen
-sich deshalb zwischen zwei Antworten nicht ändern. Für installierte Pakete nimmt DSM
-das Logo des installierten Pakets.
+sich deshalb zwischen zwei Antworten nicht ändern. Das Logo des installierten Pakets
+nimmt das Paket-Zentrum nur, solange die installierte Version die angebotene ist;
+steht ein Update an, fragt es nach dem Logo aus der Liste, wie bei nicht
+installierten Paketen.
 
 spkfeed sendet kein Feld `beta`. DSM 7.4 legt Pakete anderer Quellen mit
 `"beta": true` unter `beta_packages` von `SYNO.Core.Package.Server` `list` ab,

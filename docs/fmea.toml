@@ -240,8 +240,8 @@ severity = 2
 before = [8, 6] # occurrence, detection
 after = [1, 2]
 tests = ["icons::links_of_icons_stay_the_same"]
-en = ["Package Center shows a shopping bag instead of the icon", "Packages that are not installed are hard to recognize", "DSM loads an icon only when its link equals the one in the list it has stored; the links changed every hour with their expiry", "Links of icons stay the same. They remain signed and end with the secret of the feed. Found on a real NAS, reproduced in Virtual DSM"]
-de = ["Das Paket-Zentrum zeigt eine Einkaufstasche statt des Logos", "Nicht installierte Pakete sind schwer zu erkennen", "DSM lädt ein Logo nur, wenn sein Link dem in der gespeicherten Liste gleicht; die Links änderten sich mit ihrem Ablauf jede Stunde", "Links der Logos bleiben gleich. Sie sind weiter signiert und enden mit dem Geheimnis des Feeds. Auf einer echten NAS gefunden, in Virtual DSM nachgestellt"]
+en = ["Package Center shows a shopping bag instead of the icon", "Packages that are not installed or have an update available are hard to recognize", "DSM loads an icon only when its link equals the one in the list it has stored; the links changed every hour with their expiry", "Links of icons stay the same. They remain signed and end with the secret of the feed. Found on a real NAS, reproduced in Virtual DSM"]
+de = ["Das Paket-Zentrum zeigt eine Einkaufstasche statt des Logos", "Pakete, die nicht installiert sind oder für die ein Update ansteht, sind schwer zu erkennen", "DSM lädt ein Logo nur, wenn sein Link dem in der gespeicherten Liste gleicht; die Links änderten sich mit ihrem Ablauf jede Stunde", "Links der Logos bleiben gleich. Sie sind weiter signiert und enden mit dem Geheimnis des Feeds. Auf einer echten NAS gefunden, in Virtual DSM nachgestellt"]
 
 [[area]]
 en = "Secrets"

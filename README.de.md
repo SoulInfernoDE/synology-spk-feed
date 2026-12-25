@@ -149,6 +149,8 @@ DSM bei Updates von SPK Feed und von DSM selbst behält; die Feed-Adresse bleibt
 also gleich, bis du im Reiter *Einstellungen* eine neue erzeugst. Nur DSM-Administratoren können die App öffnen und Einstellungen
 ändern.
 
+![SPK-Feed-Quellen](docs/screenshots/sources-de.png)
+
 Quellen: Der Reiter *Quellen* zeigt jede Quelle mit ihren Repositorys; jede lässt
 sich ändern oder entfernen, und weitere lassen sich hinzufügen, zum Beispiel ein
 Forgejo- und ein GitHub-Konto nebeneinander. Jede Quelle behält ihr eigenes Token.
@@ -163,6 +165,8 @@ Sofort: *Index auffrischen* in der Übersicht liest alle Quellen gleich, statt a
 nächste Anfrage nach `max_age` zu warten, sagt, was neu ist, und lässt das
 Paket-Zentrum derselben NAS den Feed neu lesen. Ohne Token zählt jeder Druck gegen
 die 60 Anfragen, die GitHub pro Stunde erlaubt, eine oder mehr je Repository.
+
+![Hinweise mit einem Knopf, der die Ursache behebt](docs/screenshots/help-de.png)
 
 Paket-Zentrum: Es führt eine eigene Liste der Paketquellen und merkt sich deren
 Antworten. Die Übersicht sagt, wenn der Feed dort fehlt, mit einer alten Adresse
